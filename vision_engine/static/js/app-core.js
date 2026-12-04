@@ -85,7 +85,9 @@ function updateStatusUI(data) {
                     const suffix = rules.length > 3 ? ` +${rules.length - 3}` : '';
                     parts.push(`rules: ${shown}${suffix}`);
                 }
-                badge.textContent = `Auto Cut-Off: on (${parts.join(' + ')})`;
+                // 4.0.480 — short form ("Cut-Off: rules: TB") so the rule names fit on the
+                // one-line Shipment header; the full description stays in the tooltip.
+                badge.textContent = `Cut-Off: ${parts.join(' + ')}`;
                 badge.style.background = 'rgba(34,197,94,0.20)';
                 badge.style.color = '#86efac';
                 badge.style.border = '1px solid rgba(34,197,94,0.55)';
@@ -97,7 +99,7 @@ function updateStatusUI(data) {
                     : 'No rule-based cutoff procedures enabled';
                 badge.title = `${timeDesc}. ${ruleDesc}.`;
             } else {
-                badge.textContent = 'Auto Cut-Off: off';
+                badge.textContent = 'Cut-Off: off';
                 badge.style.background = 'rgba(148,163,184,0.15)';
                 badge.style.color = '#94a3b8';
                 badge.style.border = '1px solid rgba(148,163,184,0.35)';
@@ -1613,10 +1615,7 @@ window.saveNotifSchedules  = saveNotifSchedules;
 window.sendShiftReportNow  = sendShiftReportNow;
 window.loadNotifLog        = loadNotifLog;
 window.loadNotifConfig     = loadNotifConfig;
-document.addEventListener('DOMContentLoaded', () => {
-    setTimeout(loadNotifConfig, 1400);
-    setTimeout(loadNotifLog,    1700);
-});
+// 4.0.504 — the old Messaging channel box is gone from the page; nothing to load.
 
 
 // 3.21.11: Storage Path (DATA_ROOT) — load current value from compose .env
@@ -1893,6 +1892,45 @@ function tip(text) {
     return `<span class="info-tooltip">i<span class="info-tooltip-text">${text}</span></span>`;
 }
 
+// 4.0.466 — give a detected USB port to a saved camera that did not open (its port was
+// empty, or it was saved on another camera's port). Opens it on that port at once.
+async function setCameraPort(byPath, btn) {
+    const sel = btn && btn.parentElement ? btn.parentElement.querySelector('select') : null;
+    const camId = sel ? sel.value : '';
+    if (!byPath || !camId) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+        const r = await fetch(`/api/camera/${encodeURIComponent(camId)}/port`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ by_path: byPath })
+        });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+        alert('Camera ' + d.id + ' is now on USB port ' + d.port + '. ' + (d.note || ''));
+        fetchCameraStatus();
+    } catch (e) {
+        alert('Failed: ' + e.message);
+        if (btn) { btn.disabled = false; btn.textContent = 'Use this port'; }
+    }
+}
+
+// 4.0.466 — several saved cameras on ONE port (none opens): the operator says which one
+// really is on it; it keeps the port and opens, the others need their own port.
+async function keepCameraPort(camId, btn) {
+    if (!confirm('Camera ' + camId + ' is the camera on this USB port? The other cameras saved on it lose the port and need their own.')) return;
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    try {
+        const r = await fetch(`/api/camera/${encodeURIComponent(camId)}/keep-port`, { method: 'POST' });
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+        alert(d.note || 'Saved.');
+        fetchCameraStatus();
+    } catch (e) {
+        alert('Failed: ' + e.message);
+        if (btn) { btn.disabled = false; btn.textContent = '✓ This is the camera on this port'; }
+    }
+}
+
 // 4.0.370 — add a detected-but-unconfigured camera (by its by-path) to the config.
 async function addDetectedCamera(byPath, btn) {
     if (!byPath) return;
@@ -1904,7 +1942,7 @@ async function addDetectedCamera(byPath, btn) {
         });
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
-        alert('Added as Camera ' + d.id + '. Restart the vision engine (or reboot) to open it.');
+        fetchCameraStatus();   // 4.0.473 — no popup; the camera simply appears with its number
     } catch (e) {
         alert('Add failed: ' + e.message);
         if (btn) { btn.disabled = false; btn.textContent = '＋ Add this camera'; }
@@ -1931,6 +1969,18 @@ function createCameraCard(cameraId, camera) {
     if (camera.detected || camera.configured === false) {
         div.className = 'camera-card camera-detected';
         const bp = (camera.by_path || '').replace('/dev/v4l/by-path/', '');
+        // 4.0.466 — saved cameras without a picture and with a port problem (not opened, or
+        // waiting on an empty port — e.g. its cable moved here): this port can be given to one
+        const waiting = Object.values(cameraData || {}).filter(c => c && c.configured !== false && !c.detected
+                                                               && c.type === 'usb' && !c.connected && c.error);
+        const giveTo = waiting.length ? `
+                <div style="margin:0 0 10px 0; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                    <select class="control-input" style="max-width:220px;">
+                        ${waiting.map(c => `<option value="${_mveEsc(String(c.id))}">Camera ${_mveEsc(String(c.id))}: ${_mveEsc(c.name || '')}</option>`).join('')}
+                    </select>
+                    <button class="control-button" style="background:#3b82f6; color:#fff; font-weight:600;"
+                            onclick="setCameraPort('${(camera.by_path || '').replace(/'/g, '')}', this)">Use this port</button>
+                </div>` : '';
         div.innerHTML = `
             <div class="camera-card-header">
                 <span class="camera-card-title">🔌 ${_mveEsc(cameraName)}</span>
@@ -1938,11 +1988,12 @@ function createCameraCard(cameraId, camera) {
             </div>
             <div class="camera-card-content" style="padding:14px;">
                 <div style="font-size:12px; color:var(--text-secondary); margin-bottom:10px;">
-                    A camera is plugged into this USB port but isn't in the config yet. Add it to start using it.
+                    A camera is on this USB port while a saved camera has lost its port. If it is that camera, pick it and press 'Use this port'; otherwise add it as a new camera.
                 </div>
                 <div style="font-size:11px; color:var(--text-secondary); word-break:break-all; margin-bottom:12px;">
                     <b>By-path:</b> ${_mveEsc(bp)}<br><b>Node:</b> ${_mveEsc(camera.path || '')}
                 </div>
+                ${giveTo}
                 <button class="control-button" style="background:#10b981; color:#fff; font-weight:600;"
                         onclick="addDetectedCamera('${(camera.by_path || '').replace(/'/g, '')}', this)">＋ Add this camera</button>
                 <div class="camera-message" id="camera-msg-${cameraId}" style="margin-top:8px;"></div>
@@ -1959,6 +2010,13 @@ function createCameraCard(cameraId, camera) {
         </div>
 
         <div class="camera-message" id="camera-msg-${cameraId}"></div>
+        ${camera.error ? `<div style="margin:6px 12px; padding:8px 10px; border-radius:6px; font-size:12px;
+                               background:rgba(239,68,68,0.12); color:#f87171; border:1px solid rgba(239,68,68,0.4);">
+                               ⚠️ ${_mveEsc(camera.error)}
+                               ${camera.shared_port ? `<div style="margin-top:8px;">
+                                   <button class="control-button" style="background:#3b82f6; color:#fff; font-weight:600;"
+                                           onclick="keepCameraPort(${parseInt(cameraId)}, this)">✓ This is the camera on ${_mveEsc(camera.port || 'this port')}</button>
+                               </div>` : ''}</div>` : ''}
 
         <div class="camera-card-content">
             <div class="camera-image-container">
@@ -2060,7 +2118,6 @@ function createCameraCard(cameraId, camera) {
             </div>
             <div class="camera-actions" style="margin-top: 15px;">
                 <button class="camera-btn camera-btn-secondary" onclick="restartCamera(${cameraId})" ${!isConnected ? 'disabled' : ''}>Restart</button>
-                <button class="camera-btn camera-btn-primary" onclick="applyCameraConfig(${cameraId})" ${!isConnected ? 'disabled' : ''}>Apply ROI</button>
                 <button class="camera-btn camera-btn-success" onclick="saveCameraConfig(${cameraId})">💾 Save</button>
             </div>
         </div>
@@ -2114,11 +2171,23 @@ function createCameraCard(cameraId, camera) {
                     </label>
                 </div>
                 <div class="camera-config-item">
-                    <label><span data-i18n="pixels_per_mm">Pixels per mm</span> ${tip((window.t && window.t('tip_pixels_per_mm')) || 'Camera calibration: how many image pixels equal 1 mm in the real world. Enter once per camera; defect dimensions and areas downstream will be shown in mm / mm² instead of px / px². Leave blank to keep raw pixel values. Example: if a 100 mm reference bar measures 640 px wide on the frame, enter 6.4.')}</label>
-                    <input type="number" id="cam-cfg-px-per-mm-${cameraId}" value="${config.px_per_mm != null ? config.px_per_mm : ''}" min="0" step="0.01" placeholder="e.g. 6.40"
-                           onfocus="pauseCameraRefresh()" onblur="resumeCameraRefresh()">
+                    <label><span data-i18n="unit_to_pixel_ratio">Unit to pixel ratio</span> ${tip((window.t && window.t('tip_unit_to_pixel')) || 'Camera calibration: how many image pixels one unit (mm, cm, m or inch) covers on the product. Measure something of known size on the frame. Eject rules can then use areas in mm² instead of pixels. Blank = 1 mm is counted as 1 px.')}</label>
+                    ${(() => {   // 4.0.486 — "1 <unit> = N px"; stored as px_per_mm, unit remembered per camera
+                        const _u = ['mm', 'cm', 'm', 'in'].includes(config.px_scale_unit) ? config.px_scale_unit : 'mm';
+                        const _f = { mm: 1, cm: 10, m: 1000, in: 25.4 }[_u];
+                        const _px = config.px_per_mm ? +(config.px_per_mm * _f).toFixed(4) : '';
+                        return `<div style="display:flex;align-items:center;gap:4px;">
+                        <span style="font-size:12px;color:var(--text-primary);">1</span>
+                        <select id="cam-cfg-px-unit-${cameraId}" onfocus="pauseCameraRefresh()" onblur="resumeCameraRefresh()" onchange="_pxUnitChanged(${cameraId})" style="width:auto;padding:5px 6px;border:1px solid rgba(51,65,85,0.6);background:rgba(15,23,42,0.5);color:var(--text-primary);border-radius:4px;font-size:12px;">
+                            ${['mm', 'cm', 'm', 'in'].map(u => `<option value="${u}" ${u === _u ? 'selected' : ''}>${u === 'in' ? 'inch' : u}</option>`).join('')}
+                        </select>
+                        <span style="font-size:12px;color:var(--text-primary);">=</span>
+                        <input type="number" id="cam-cfg-px-per-mm-${cameraId}" data-unit="${_u}" value="${_px}" min="0" step="0.01" placeholder="1" style="width:80px;"
+                               onfocus="pauseCameraRefresh()" onblur="resumeCameraRefresh()">
+                        <span style="font-size:12px;color:var(--text-primary);">px</span></div>`;
+                    })()}
                     <span id="cam-cfg-px-per-mm-hint-${cameraId}" style="font-size:10px;color:var(--text-secondary);display:block;margin-top:2px;">
-                        ${config.px_per_mm ? `1 px ≈ ${(1 / config.px_per_mm).toFixed(3)} mm` : ((window.t && window.t('not_calibrated')) || 'not calibrated')}
+                        ${config.px_per_mm ? `1 px ≈ ${(1 / config.px_per_mm).toFixed(3)} mm` : ((window.t && window.t('calib_default')) || 'not calibrated: 1 mm = 1 px is used')}
                     </span>
                 </div>
             </div>
@@ -2171,6 +2240,18 @@ function toggleCameraAuto(cameraId) {
         const el = document.getElementById(`cam-cfg-${f}-${cameraId}`);
         if (el) el.disabled = on;
     });
+}
+
+// 4.0.486 — calibration unit switch: keep the same calibration, show the pixel count for 1 new unit
+function _pxUnitChanged(cameraId) {
+    const el = document.getElementById(`cam-cfg-px-per-mm-${cameraId}`);
+    const sel = document.getElementById(`cam-cfg-px-unit-${cameraId}`);
+    if (!el || !sel) return;
+    const F = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+    const from = el.dataset.unit || 'mm', to = sel.value;
+    const v = parseFloat(el.value);
+    if (Number.isFinite(v) && v > 0) el.value = +(v / (F[from] || 1) * (F[to] || 1)).toFixed(4);
+    el.dataset.unit = to;
 }
 
 function pauseCameraRefresh() {
@@ -2274,8 +2355,13 @@ async function applyCameraConfig(cameraId) {
         // 4.0.15 — per-camera pixel-to-mm calibration. Blank → null (clears it).
         const pxMmEl = document.getElementById(`cam-cfg-px-per-mm-${cameraId}`);
         if (pxMmEl) {
+            // 4.0.486 — the field is "1 <unit> = N px"; store pixels per mm
             const v = pxMmEl.value.trim();
-            config.px_per_mm = v === '' ? null : parseFloat(v);
+            const unitEl = document.getElementById(`cam-cfg-px-unit-${cameraId}`);
+            const u = unitEl ? unitEl.value : 'mm';
+            const f = { mm: 1, cm: 10, m: 1000, in: 25.4 }[u] || 1;
+            config.px_per_mm = v === '' ? null : parseFloat(v) / f;
+            config.px_scale_unit = u;
         }
 
         const response = await fetch(`/api/camera/${cameraId}/config`, {
@@ -2475,6 +2561,8 @@ async function refreshStates() {
 
         // Render states list
         renderStatesList(data.states || {});
+        // 4.0.474 — the editor's first phase row is built here (same row as + Add Phase)
+        if (!document.querySelector('.phase-row')) addPhaseRow(0, 'U_OFF_B_ON', 0.1, [], 1, -1, true);
 
     } catch (error) {
         console.error('Error fetching states:', error);
@@ -2499,7 +2587,8 @@ function renderStatesList(states) {
         // Get phases info for display
         const phases = state.phases || [];
         const phaseCount = phases.length;
-        const allCameras = [...new Set(phases.flatMap(p => p.cameras || []))].sort();
+        const allCameras = [...new Set(phases.flatMap(p => p.cameras || []))].sort((a, b) => a - b);
+        const camsLabel = phases.some(p => p.all_cameras) ? 'all' : allCameras.join(',');
 
         // Get trigger thresholds from first phase (or state-level fallback)
         const firstPhase = phases.length > 0 ? phases[0] : {};
@@ -2515,19 +2604,38 @@ function renderStatesList(states) {
             return `${lightMode}:${delay}s`;
         }).join(', ');
 
+        // 4.0.474 — each state is a card: click = activate, ✎ = edit, 🗑 = delete
+        const card = document.createElement('div');
+        card.style.cssText = 'display: flex; flex-direction: column; align-items: stretch; gap: 4px;';
         const btn = document.createElement('button');
         btn.className = 'camera-btn ' + (isActive ? 'camera-btn-success' : 'camera-btn-secondary');
         btn.style.cssText = 'display: flex; flex-direction: column; align-items: center; padding: 8px 12px; min-width: 140px; cursor: pointer;';
         btn.innerHTML = `
-            <span style="font-weight: bold;">${_mveEsc(name)}</span>
-            <span style="font-size: 10px; opacity: 0.8;">${phaseCount} phase${phaseCount !== 1 ? 's' : ''} | Cams: ${allCameras.join(',')}</span>
+            <span style="font-weight: bold;">${_mveEsc(name)}${isActive ? ' ✓' : ''}</span>
+            <span style="font-size: 10px; opacity: 0.8;">${phaseCount} phase${phaseCount !== 1 ? 's' : ''} | Cams: ${camsLabel}</span>
             <span style="font-size: 10px; opacity: 0.8;">Steps: ${stepsDisplay} | Analog: ${analogDisplay}${state.light_status_check ? ' | Light Check' : ''}</span>
             <span style="font-size: 9px; opacity: 0.7;">${phasesInfo || 'No phases'}</span>
         `;
         btn.onclick = () => activateState(name);
         btn.ondblclick = () => loadStateToEditor(name, state);  // Double-click to edit
-        btn.title = 'Click to activate, double-click to edit\nLight modes: ' + phasesInfo;
-        container.appendChild(btn);
+        btn.title = 'Click to activate\nLight modes: ' + phasesInfo;
+        const row = document.createElement('div');
+        row.style.cssText = 'display: flex; gap: 4px;';
+        const eb = document.createElement('button');
+        eb.className = 'camera-btn camera-btn-secondary';
+        eb.style.cssText = 'flex: 1; padding: 3px 6px; font-size: 11px;';
+        eb.textContent = '✎ Edit';
+        eb.onclick = () => loadStateToEditor(name, state);
+        const db = document.createElement('button');
+        db.className = 'camera-btn camera-btn-danger';
+        db.style.cssText = 'flex: 1; padding: 3px 6px; font-size: 11px;';
+        db.textContent = '🗑 Delete';
+        db.disabled = isActive;
+        db.title = isActive ? 'Active state — activate another state first' : 'Delete this state';
+        db.onclick = () => deleteState(name);
+        row.appendChild(eb); row.appendChild(db);
+        card.appendChild(btn); card.appendChild(row);
+        container.appendChild(card);
     });
 }
 
@@ -2549,10 +2657,13 @@ function loadStateToEditor(name, state) {
     phases.forEach((phase, idx) => {
         const steps = phase.steps !== undefined ? phase.steps : (state.steps !== undefined ? state.steps : -1);
         const analog = phase.analog !== undefined ? phase.analog : (state.analog !== undefined ? state.analog : -1);
-        addPhaseRow(idx, phase.light_mode, phase.delay, phase.cameras, steps, analog);
+        addPhaseRow(idx, phase.light_mode, phase.delay, phase.cameras, steps, analog, !!phase.all_cameras);
     });
+    phaseCounter = phases.length;
 
-    showStateMessage(`Loaded state '${name}' into editor`, 'info');
+    showStateMessage(`Editing state '${name}' — change it and press Create/Update State`, 'info');
+    const ed = document.getElementById('state-name-input');
+    if (ed) { ed.scrollIntoView({ behavior: 'smooth', block: 'center' }); ed.focus(); }
 }
 
 async function activateState(stateName) {
@@ -2608,48 +2719,74 @@ function _nextPhaseIdx() {
 
 function addPhase() {
     const i = _nextPhaseIdx();
-    addPhaseRow(i, 'U_ON_B_OFF', 0.1, [1, 2, 3, 4]);
+    addPhaseRow(i, 'U_OFF_B_ON', 0.1, [], 1, -1, true);
     phaseCounter = i + 1;
 }
 
-function addPhaseRow(idx, lightMode, delay, cameras, steps = 1, analog = -1) {
+function addPhaseRow(idx, lightMode, delay, cameras, steps = 1, analog = -1, allCams = false) {
+    // 4.0.474 — 'All' cameras / 'Independent of step' / 'Independent of analog' checkboxes
+    // (each disables its field); light order: U Off B On first, then U On B Off.
     const container = document.getElementById('phases-container');
     const div = document.createElement('div');
     div.className = 'phase-row';
     div.id = `phase-row-${idx}`;
-    div.style.cssText = 'display: grid; grid-template-columns: 1.2fr 0.8fr 1fr 0.8fr 0.8fr auto; gap: 6px; align-items: end; margin-bottom: 8px; padding: 8px; background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(51, 65, 85, 0.4); border-radius: 4px;';
+    div.style.cssText = 'display: grid; grid-template-columns: 1.2fr 0.8fr 1.3fr 1fr 1fr auto; gap: 6px; align-items: end; margin-bottom: 8px; padding: 8px; background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(51, 65, 85, 0.4); border-radius: 4px;';
 
-    const camerasStr = Array.isArray(cameras) ? cameras.join(',') : cameras;
+    const camerasStr = Array.isArray(cameras) ? cameras.join(',') : (cameras || '');
+    const stepsInd = Number(steps) < 0;
+    const analogInd = Number(analog) < 0;
+    const lbl = 'font-size: 10px; color: var(--text-secondary);';
+    const chk = 'display: inline-flex; align-items: center; gap: 3px; font-size: 10px; color: var(--text-secondary); cursor: pointer; white-space: nowrap;';
+    const inp = 'margin: 0; padding: 4px; font-size: 12px; flex: 1; min-width: 0;';
 
     div.innerHTML = `
         <div>
-            <label style="font-size: 10px; color: var(--text-secondary);">Light Mode ${tip('Which lights to turn on/off during this capture phase.')}</label>
+            <label style="${lbl}">Light Mode ${tip('Which lights to turn on/off during this capture phase.')}</label>
             <select class="control-input phase-light" style="margin: 0; padding: 4px; font-size: 12px;">
-                <option value="U_ON_B_OFF" ${lightMode === 'U_ON_B_OFF' ? 'selected' : ''}>U On, B Off</option>
                 <option value="U_OFF_B_ON" ${lightMode === 'U_OFF_B_ON' ? 'selected' : ''}>U Off, B On</option>
+                <option value="U_ON_B_OFF" ${lightMode === 'U_ON_B_OFF' ? 'selected' : ''}>U On, B Off</option>
                 <option value="U_ON_B_ON" ${lightMode === 'U_ON_B_ON' ? 'selected' : ''}>U On, B On</option>
                 <option value="U_OFF_B_OFF" ${lightMode === 'U_OFF_B_OFF' ? 'selected' : ''}>U Off, B Off</option>
             </select>
         </div>
         <div>
-            <label style="font-size: 10px; color: var(--text-secondary);">Delay (s) ${tip('Wait time in seconds after setting lights, before capturing.')}</label>
+            <label style="${lbl}">Delay (s) ${tip('Wait time in seconds after setting lights, before capturing.')}</label>
             <input type="number" class="control-input phase-delay" value="${delay}" min="0" step="0.01" style="margin: 0; padding: 4px; font-size: 12px;">
         </div>
         <div>
-            <label style="font-size: 10px; color: var(--text-secondary);">Cameras ${tip('Comma-separated camera IDs to capture in this phase.')}</label>
-            <input type="text" class="control-input phase-cameras" value="${camerasStr}" placeholder="1,2,3,4" style="margin: 0; padding: 4px; font-size: 12px;">
+            <label style="${lbl}">Cameras ${tip('Comma-separated camera IDs, or tick All: every camera, also ones plugged in later.')}</label>
+            <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="text" class="control-input phase-cameras" value="${_mveEsc(camerasStr)}" placeholder="1,2,3,4" style="${inp}" ${allCams ? 'disabled' : ''}>
+                <label style="${chk}"><input type="checkbox" class="phase-all-cams" ${allCams ? 'checked' : ''} onchange="_phaseToggle(this, '.phase-cameras')"> All</label>
+            </div>
         </div>
         <div>
-            <label style="font-size: 10px; color: var(--text-secondary);">Steps (-1=loop) ${tip('Capture every N encoder steps. -1 = continuous capture loop.')}</label>
-            <input type="number" class="control-input phase-steps" value="${steps}" min="-1" step="1" style="margin: 0; padding: 4px; font-size: 12px;">
+            <label style="${lbl}">Steps ${tip('Capture every N encoder steps. Independent of step = continuous capture (-1).')}</label>
+            <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="number" class="control-input phase-steps" value="${stepsInd ? -1 : steps}" min="1" step="1" style="${inp}" ${stepsInd ? 'disabled' : ''}>
+                <label style="${chk}"><input type="checkbox" class="phase-steps-ind" ${stepsInd ? 'checked' : ''} onchange="_phaseToggle(this, '.phase-steps')"> Independent of step</label>
+            </div>
         </div>
         <div>
-            <label style="font-size: 10px; color: var(--text-secondary);">Analog (-1=off) ${tip('Analog sensor threshold. -1 = disabled. N = trigger when value >= N.')}</label>
-            <input type="number" class="control-input phase-analog" value="${analog}" min="-1" step="1" style="margin: 0; padding: 4px; font-size: 12px;">
+            <label style="${lbl}">Analog ${tip('Trigger when the analog value >= N. Independent of analog = not used (-1).')}</label>
+            <div style="display: flex; gap: 6px; align-items: center;">
+                <input type="number" class="control-input phase-analog" value="${analogInd ? -1 : analog}" min="0" step="1" style="${inp}" ${analogInd ? 'disabled' : ''}>
+                <label style="${chk}"><input type="checkbox" class="phase-analog-ind" ${analogInd ? 'checked' : ''} onchange="_phaseToggle(this, '.phase-analog')"> Independent of analog</label>
+            </div>
         </div>
         <button class="camera-btn camera-btn-danger" onclick="removePhase('${idx}')" style="padding: 4px 8px; font-size: 11px;">✕</button>
     `;
     container.appendChild(div);
+}
+
+// 4.0.474 — a phase checkbox disables its field; steps/analog go to -1 (and back to 1 / 0)
+function _phaseToggle(cb, sel) {
+    const row = cb.closest('.phase-row');
+    const f = row ? row.querySelector(sel) : null;
+    if (!f) return;
+    f.disabled = cb.checked;
+    if (sel === '.phase-steps') f.value = cb.checked ? -1 : (Number(f.value) > 0 ? f.value : 1);
+    if (sel === '.phase-analog') f.value = cb.checked ? -1 : (Number(f.value) >= 0 ? f.value : 0);
 }
 
 function removePhase(idx) {
@@ -2671,15 +2808,23 @@ function collectPhases() {
         const lightMode = row.querySelector('.phase-light').value;
         const delay = parseFloat(row.querySelector('.phase-delay').value) || 0;
         const camerasStr = row.querySelector('.phase-cameras').value.trim();
-        const cameras = camerasStr ? camerasStr.split(',').map(c => parseInt(c.trim())).filter(c => !isNaN(c)) : [];
-        const steps = parseInt(row.querySelector('.phase-steps').value) || -1;
-        const analog = parseInt(row.querySelector('.phase-analog').value) || -1;
+        const allCams = !!(row.querySelector('.phase-all-cams') || {}).checked;
+        const cameras = allCams
+            ? Object.keys(cameraData || {}).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b)
+            : (camerasStr ? camerasStr.split(',').map(c => parseInt(c.trim())).filter(c => !isNaN(c)) : []);
+        const _si = !!(row.querySelector('.phase-steps-ind') || {}).checked;
+        const _ai = !!(row.querySelector('.phase-analog-ind') || {}).checked;
+        const _sv = parseInt(row.querySelector('.phase-steps').value, 10);
+        const _av = parseInt(row.querySelector('.phase-analog').value, 10);
+        const steps = _si ? -1 : (Number.isFinite(_sv) && _sv > 0 ? _sv : 1);
+        const analog = _ai ? -1 : (Number.isFinite(_av) && _av >= 0 ? _av : 0);
 
         // Allow phases without cameras (e.g., light-off phase)
         phases.push({
             light_mode: lightMode,
             delay: delay,
             cameras: cameras,
+            all_cameras: allCams,
             steps: steps,
             analog: analog
         });
@@ -2709,7 +2854,7 @@ async function createOrUpdateState() {
     }
 
     // Warn if no phase has cameras (but still allow it)
-    const hasCapture = phases.some(p => p.cameras.length > 0);
+    const hasCapture = phases.some(p => p.all_cameras || p.cameras.length > 0);
     if (!hasCapture) {
         console.warn('Warning: No phase has cameras configured - no images will be captured');
     }
@@ -2750,19 +2895,32 @@ async function createOrUpdateState() {
     setTimeout(() => { responseEl.textContent = ''; responseEl.className = 'control-response'; }, 3000);
 }
 
+// 4.0.474 — the 🗑 button on a state card
+async function deleteState(name) {
+    if (!name) return;
+    if (!confirm(`Delete state '${name}'?`)) return;
+    try {
+        const response = await fetch(`/api/states/${encodeURIComponent(name)}`, { method: 'DELETE' });
+        const result = await response.json();
+        if (response.ok && result.success) {
+            showStateMessage(`State '${name}' deleted`, 'success');
+            const ed = document.getElementById('state-name-input');
+            if (ed && ed.value.trim() === name) ed.value = '';
+        } else {
+            showStateMessage(result.error || 'Failed to delete state', 'error');
+        }
+    } catch (error) {
+        showStateMessage('Error: ' + error.message, 'error');
+    }
+    refreshStates();
+}
+
 async function deleteCurrentState() {
     const responseEl = document.getElementById('state-config-response');
     const name = document.getElementById('state-name-input').value.trim();
 
     if (!name) {
         responseEl.textContent = 'Enter state name to delete';
-        responseEl.className = 'control-response error';
-        setTimeout(() => { responseEl.textContent = ''; responseEl.className = 'control-response'; }, 3000);
-        return;
-    }
-
-    if (name === 'default') {
-        responseEl.textContent = 'Cannot delete default state';
         responseEl.className = 'control-response error';
         setTimeout(() => { responseEl.textContent = ''; responseEl.className = 'control-response'; }, 3000);
         return;
@@ -4013,6 +4171,15 @@ function usageColor(pct) {
     return '#f87171';                  // red
 }
 
+// 4.0.477 — CPU / RAM / Disk are bars inside the queue box now.
+function _setSysBar(id, pct) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const v = Math.max(0, Math.min(100, Number(pct) || 0));
+    el.style.width = v + '%';
+    el.style.background = usageColor(v);
+}
+
 // Fetch and update system metrics
 async function fetchSystemMetrics() {
     try {
@@ -4025,8 +4192,9 @@ async function fetchSystemMetrics() {
         if (cpuValueEl && data.cpu) {
             cpuValueEl.textContent = `${data.cpu.percent}%`;
             cpuValueEl.style.color = usageColor(data.cpu.percent);
+            _setSysBar('system-cpu-bar', data.cpu.percent);  // 4.0.477
             if (cpuCoresEl) {
-                cpuCoresEl.textContent = `${data.cpu.cores_logical} cores`;
+                cpuCoresEl.textContent = `${data.cpu.cores_logical} ${t('cores')}`;
             }
         }
 
@@ -4036,6 +4204,7 @@ async function fetchSystemMetrics() {
         if (ramValueEl && data.memory) {
             ramValueEl.textContent = `${data.memory.percent}%`;
             ramValueEl.style.color = usageColor(data.memory.percent);
+            _setSysBar('system-ram-bar', data.memory.percent);  // 4.0.477
             if (ramDetailsEl) {
                 ramDetailsEl.textContent = `${data.memory.used_gb}GB / ${data.memory.total_gb}GB`;
             }
@@ -4047,6 +4216,7 @@ async function fetchSystemMetrics() {
         if (diskValueEl && data.disk) {
             diskValueEl.textContent = `${data.disk.percent}%`;
             diskValueEl.style.color = usageColor(data.disk.percent);
+            _setSysBar('system-disk-bar', data.disk.percent);  // 4.0.477
             if (diskDetailsEl) {
                 diskDetailsEl.textContent = `${data.disk.free_gb}GB free`;
             }
@@ -4055,6 +4225,550 @@ async function fetchSystemMetrics() {
         console.error('Error fetching system metrics:', error);
     }
 }
+
+// ---------------------------------------------------------------------------
+// 4.0.477 — AI notifications box (replaces the System box). Backend: /api/ai_watch/**.
+// The AI watch posts notes about the line; the operator's 👍 / 👎 (+ optional "why")
+// is stored and used to tune what it reports next (rule thresholds, muted kinds, and
+// the memory the AI review reads).
+// ---------------------------------------------------------------------------
+const _aiNotif = { items: [], noteOpen: null };
+function _anEsc(x) { return String(x == null ? '' : x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function _anTr(key, fallback) { try { const v = t(key); return (v && v !== key) ? v : fallback; } catch (e) { return fallback; } }
+function _anAgo(iso) {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 60) return _anTr('ai_notif_now', 'now');
+    if (s < 3600) return Math.floor(s / 60) + 'm';
+    if (s < 86400) return Math.floor(s / 3600) + 'h';
+    return Math.floor(s / 86400) + 'd';
+}
+const _AN_SEV = {
+    critical: { icon: '🚨', color: 'var(--danger-color)', bg: 'rgba(239,68,68,0.12)' },
+    warning:  { icon: '⚠️', color: 'var(--warning-color)', bg: 'rgba(251,191,36,0.10)' },
+    learn:    { icon: '🎓', color: '#a78bfa', bg: 'rgba(139,92,246,0.12)' },
+    info:     { icon: '💡', color: 'var(--primary-color)', bg: 'rgba(59,130,246,0.10)' },
+};
+
+// 4.0.478 — Review box rendering. The box lists the newest open items (each with its own
+// Review button); hovering / focusing the box rolls the rest down in place (4.0.485).
+// "Open" = a review frame without a decision, or any other note not rated yet.
+function _anIsOpen(n) {
+    if (_aiNeedsFix(n)) return true;
+    return n.kind === 'review_detection' ? (!n.verdict && !n.vote) : !n.vote;
+}
+// 4.0.482 — the decision says the model got this frame wrong → ask the operator to fix the
+// boxes in the annotation editor (the same one the Charts tab opens). "Box is wrong / missed a
+// defect" always asks; "Not a real defect" asks only when the frame still has other boxes
+// (otherwise nothing is left to send to the AI Trainer). Same rule as NEEDS_FIX_SQL in
+// routers/ai_watch.py. Cleared once the fix is sent (boxes_fixed_at).
+function _aiNeedsFix(n) {
+    if (!n || n.kind !== 'review_detection' || !n.verdict || n.boxes_fixed_at) return false;
+    if (!n.meta || !n.meta.image_path) return false;
+    // same 7-day window as the server's to_fix count (older frames get pruned from disk)
+    if (n.time && Date.now() - new Date(n.time).getTime() > 7 * 86400000) return false;
+    const r = Array.isArray(n.reasons) ? n.reasons : [];
+    if (r.includes('wrong_box')) return true;
+    const others = Array.isArray(n.meta.frame_detections) ? n.meta.frame_detections.length : 0;
+    return r.includes('not_defect') && others > 1;
+}
+const _AN_VERDICT = {
+    ok:      { lbl: 'OK',      key: 'ai_review_ok',     color: 'var(--success-color)' },
+    grade_b: { lbl: 'Grade B', key: 'ai_review_grade_b', color: 'var(--warning-color)' },
+    reject:  { lbl: 'Reject',  key: 'ai_review_reject',  color: 'var(--danger-color)' },
+};
+function _anThumb(n, size) {
+    if (!n.image_path) {
+        const sev = _AN_SEV[n.severity] || _AN_SEV.info;
+        return `<div style="flex:0 0 auto; width:${size}px; height:${size}px; border-radius:3px; background:${sev.bg}; border:1px solid ${sev.color}; display:flex; align-items:center; justify-content:center; font-size:${Math.round(size / 2.2)}px;">${sev.icon}</div>`;
+    }
+    // old frames can be pruned from disk: show an empty frame instead of a broken image
+    return `<img src="/api/raw_image/${encodeURI(n.image_path)}" loading="lazy" alt="" data-gone="${_anEsc(_anTr('ai_review_img_gone', 'Image no longer on disk'))}" onerror="this.onerror=null; this.src='data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'; this.style.background='rgba(148,163,184,0.15)'; this.title=this.dataset.gone;" style="flex:0 0 auto; width:${size}px; height:${size}px; object-fit:cover; border-radius:3px; border:1px solid rgba(148,163,184,0.35); display:block;">`;
+}
+function _anStatusTag(n, big) {
+    if (n.verdict && _AN_VERDICT[n.verdict]) {
+        const v = _AN_VERDICT[n.verdict];
+        // the narrow box already shows the "Fix boxes" button: the tag only in the wide panel
+        const fix = (big && _aiNeedsFix(n)) ? ` <span style="color:var(--warning-color); white-space:nowrap;">· ✏️ ${_anEsc(_anTr('ai_review_fix_needed', 'fix boxes'))}</span>`
+                  : (n.boxes_fixed_at ? ` <span style="color:var(--success-color); white-space:nowrap;">· ✓ ${_anEsc(_anTr('ai_review_fixed', 'boxes fixed'))}</span>` : '');
+        return `<span style="color:${v.color}; font-weight:700; white-space:nowrap;">${_anEsc(_anTr(v.key, v.lbl))}</span>${fix}`;
+    }
+    if (n.vote > 0) return '<span style="white-space:nowrap;">👍</span>';
+    if (n.vote < 0) return '<span style="white-space:nowrap;">👎</span>';
+    return '';
+}
+function _anItemHtml(n, big) {
+    const size = big ? 56 : 30;
+    const open = _anIsOpen(n);
+    const needsFix = _aiNeedsFix(n);
+    const btnLbl = needsFix ? '✏️ ' + _anTr('ai_review_fix_btn', 'Fix boxes') : (open ? _anTr('ai_review_btn', 'Review') : _anTr('ai_review_open', 'Open'));
+    const sub = big ? `<div style="color:var(--text-secondary); font-size:10px; margin-top:1px; line-height:1.35; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;">${_anEsc(n.body)}</div>` : '';
+    const tag = _anStatusTag(n, big);
+    return `<div class="ai-rq-item" title="${_anEsc(n.title + (n.body ? ' — ' + n.body : ''))}" style="${open ? '' : 'opacity:0.7;'}">
+        ${_anThumb(n, size)}
+        <div style="flex:1; min-width:0;">
+            <div style="font-weight:700; ${big ? 'font-size:11px;' : 'white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'}" title="${_anEsc(n.title)}">${_anEsc(n.title)}</div>
+            <div style="color:var(--text-secondary); font-size:${big ? 10 : 8}px; display:flex; gap:5px;">${_anAgo(n.time)}${n.source === 'ai' ? ' · 🤖' : ''}${tag ? ' · ' + tag : ''}</div>
+            ${sub}
+        </div>
+        <button type="button" class="ai-rq-btn" onclick="event.stopPropagation(); ${needsFix ? 'aiReviewFixBoxes' : 'aiReviewOpen'}(${Number(n.id)})" style="${big ? 'font-size:11px; padding:5px 10px;' : ''}${needsFix ? 'background:var(--warning-color); color:#1e293b;' : (open ? '' : 'background:rgba(148,163,184,0.35);')}">${_anEsc(btnLbl)}</button>
+    </div>`;
+}
+function _anRender() {
+    // 4.0.485 — the two newest items stay in the box; the rest roll DOWN in place on hover
+    // (#ai-notif-more-list inside .rq-extra), like the Encoder box. The badge = items waiting.
+    const list = document.getElementById('ai-notif-list');
+    const moreList = document.getElementById('ai-notif-more-list');
+    const hint = document.getElementById('ai-notif-more-hint');
+    const pend = document.getElementById('ai-review-pending');
+    if (!list) return;
+    const items = _aiNotif.items;
+    const waiting = items.filter(_anIsOpen).length;
+    if (pend) { pend.textContent = String(waiting); pend.style.display = waiting ? 'inline-block' : 'none'; }
+    if (!items.length) {
+        list.innerHTML = '<div style="color:var(--text-secondary); font-size:9px; padding:4px 2px;">'
+            + _anEsc(_anTr('ai_notif_empty', 'Nothing to review yet. MVE checks the line every few minutes.')) + '</div>';
+        if (moreList) moreList.innerHTML = '';
+        if (hint) hint.textContent = '';
+        return;
+    }
+    // items waiting for you first (newest first inside each group), then the answered ones
+    const sorted = items.slice().sort((x, y) => (_anIsOpen(y) - _anIsOpen(x)) || (new Date(y.time) - new Date(x.time)));
+    const shortList = sorted.slice(0, 2), rest = sorted.slice(2);
+    list.innerHTML = shortList.map(n => _anItemHtml(n, false)).join('');
+    if (moreList) moreList.innerHTML = rest.map(n => _anItemHtml(n, false)).join('');
+    if (hint) hint.textContent = rest.length ? `⋯ ${rest.length} ${_anTr('ai_review_more', 'more')}` : '';
+}
+
+async function fetchAiNotifications() {
+    try {
+        const r = await fetch('/api/ai_watch/notifications?limit=30');
+        if (!r.ok) return;
+        const d = await r.json();
+        _aiNotif.items = d.items || [];
+        const st = document.getElementById('ai-review-stats');
+        if (st) st.textContent = _anTr('ai_review_today', 'Reviewed today') + ': ' + (d.reviewed_today || 0)
+            + (d.to_fix ? ' · ✏️ ' + _anTr('ai_review_to_fix', 'to fix') + ': ' + d.to_fix : '');
+        // keep an open "why?" input from being wiped by the refresh
+        if (_aiNotif.noteOpen && document.activeElement && document.activeElement.id === 'ai-notif-note-' + _aiNotif.noteOpen) return;
+        _anRender();
+    } catch (e) { /* box stays as it was */ }
+}
+
+async function fetchAiLearning() {
+    try {
+        const d = await (await fetch('/api/ai_watch/learning')).json();
+        const k = d.kinds || {};
+        let up = 0, down = 0; const muted = [];
+        Object.keys(k).forEach(x => { up += k[x].up || 0; down += k[x].down || 0; if (k[x].muted) muted.push(k[x].label); });
+        const el = document.getElementById('ai-notif-learn');
+        if (el) {
+            // 4.0.485 — shown in the rolled-down part of the Review box, as a sentence
+            el.textContent = (up + down) ? `🎓 ${_anTr('ai_notif_learned', 'MVE learned from your answers')}: ${up} 👍 · ${down} 👎` : '';
+            el.title = _anTr('ai_notif_learn_tip', 'Ratings the AI has learned from (last 60 days).')
+                + (muted.length ? '\n' + _anTr('ai_notif_muted', 'Muted after your feedback') + ': ' + muted.join(', ') : '');
+        }
+    } catch (e) { }
+}
+
+async function aiNotifVote(id, vote) {
+    const n = _aiNotif.items.find(x => x.id === id);
+    if (n && n.vote === vote) vote = 0;                         // click again = undo
+    try {
+        await fetch(`/api/ai_watch/notifications/${id}/feedback`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vote }) });
+    } catch (e) { }
+    if (n) { n.vote = vote; n.read = true; }
+    _aiNotif.noteOpen = vote ? id : null;
+    _anRender();
+    const inp = document.getElementById('ai-notif-note-' + id);
+    if (inp) inp.focus();
+    fetchAiLearning();
+}
+
+async function aiNotifSaveNote(id) {
+    const inp = document.getElementById('ai-notif-note-' + id);
+    const n = _aiNotif.items.find(x => x.id === id);
+    const note = inp ? inp.value.trim() : '';
+    if (note && n) {
+        try {
+            await fetch(`/api/ai_watch/notifications/${id}/feedback`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ vote: n.vote, note }) });
+            n.note = note;
+        } catch (e) { }
+    }
+    _aiNotif.noteOpen = null;
+    _anRender();
+}
+
+async function aiNotifToTrainer(id) {
+    const n = _aiNotif.items.find(x => x.id === id);
+    const b = document.getElementById('ai-notif-tr-' + id);
+    if (!n || !n.meta) return;
+    if (b) { b.disabled = true; b.textContent = '…'; }
+    let ok = false, err = '';
+    try {
+        const r = await fetch('/api/ai_trainer/upload', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ image_path: n.meta.image_path, class_name: n.meta['class'] || '',
+                                   shipment: n.meta.shipment || '', camera: n.meta.camera || '' }) });
+        const d = await r.json().catch(() => ({}));
+        ok = r.ok && d.success !== false; err = d.error || ('HTTP ' + r.status);
+    } catch (e) { err = e.message; }
+    if (b) { b.textContent = ok ? '✓ ' + _anTr('ai_notif_sent', 'sent') : '✗ ' + err; b.title = err; }
+}
+
+async function aiNotifRun(aiReview) {
+    const b = document.getElementById(aiReview ? 'ai-notif-review' : 'ai-notif-run');
+    const orig = b ? b.textContent : '';
+    if (b) { b.disabled = true; b.textContent = '…'; }
+    try {
+        await fetch('/api/ai_watch/run', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                           body: JSON.stringify({ ai_review: !!aiReview }) });
+    } catch (e) { }
+    if (b) { b.disabled = false; b.textContent = orig; }
+    fetchAiNotifications();
+}
+
+async function aiNotifReadAll() {
+    try { await fetch('/api/ai_watch/notifications/read_all', { method: 'POST' }); } catch (e) { }
+    fetchAiNotifications();
+}
+
+// ---------------------------------------------------------------------------
+// 4.0.478 — Review window. Opens from the Review button of a queue item. Shows the
+// SAVED frame (raw / annotated), what the model measured and its confidence, and takes
+// the operator's decision (OK / Grade B / Reject + one-tap reasons + note). Other notes
+// get 👍 / 👎 + note. Keys: 1 OK · 2 Grade B · 3 Reject · Esc close. The live view and
+// the line keep running; nothing here touches cameras, capture or the ejector.
+// ---------------------------------------------------------------------------
+const _AN_REASONS = [
+    ['near_edge', 'ai_reason_near_edge', 'Too close to the edge'],
+    ['too_big', 'ai_reason_too_big', 'Too big'],
+    ['too_many', 'ai_reason_too_many', 'Too many in one place'],
+    ['strict_customer', 'ai_reason_strict', 'Strict customer'],
+    ['not_defect', 'ai_reason_not_defect', 'Not a real defect'],
+    ['wrong_box', 'ai_reason_wrong_box', 'Box is wrong / missed a defect'],   // 4.0.482
+];
+const _aiRev = { id: null, reasons: new Set(), annotated: true, busy: false, askFix: false };
+
+function _aiRevEl() {
+    let el = document.getElementById('ai-review-modal');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'ai-review-modal';
+        el.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); z-index:10000; align-items:center; justify-content:center; padding:20px;';
+        el.addEventListener('click', e => { if (e.target === el) aiReviewClose(); });
+        document.body.appendChild(el);
+    }
+    return el;
+}
+function _aiRevKey(e) {
+    const el = document.getElementById('ai-review-modal');
+    if (!el || el.style.display === 'none') return;
+    const ann = document.getElementById('annotate-modal');      // 4.0.482 — editor on top owns the keys
+    if (ann && ann.style.display !== 'none') return;
+    const tag = (e.target && e.target.tagName) || '';
+    // capture phase: while the window is open, dashboard shortcuts (e.g. F = fullscreen)
+    // must not fire underneath it. Typing in the note box is left alone.
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); aiReviewClose(); return; }
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;          // typing a note
+    if (e.key !== 'Tab') e.stopPropagation();
+    const n = _aiNotif.items.find(x => x.id === _aiRev.id);
+    if (!n || n.kind !== 'review_detection') return;
+    const map = { '1': 'ok', '2': 'grade_b', '3': 'reject' };
+    if (map[e.key]) { e.preventDefault(); aiReviewDecide(map[e.key]); }
+}
+function _aiRevFact(k, v) {
+    return `<div style="display:flex; justify-content:space-between; gap:10px; padding:4px 0; border-bottom:1px solid rgba(51,65,85,0.5);"><span style="color:var(--text-secondary);">${_anEsc(k)}</span><strong style="text-align:right; word-break:break-word;">${_anEsc(v)}</strong></div>`;
+}
+function _aiRevRender() {
+    const el = _aiRevEl();
+    const n = _aiNotif.items.find(x => x.id === _aiRev.id);
+    if (!n) { aiReviewClose(); return; }
+    const m = n.meta || {};
+    const isReview = n.kind === 'review_detection';
+    const sev = _AN_SEV[n.severity] || _AN_SEV.info;
+    const path = n.image_path ? encodeURI(n.image_path) : '';
+    const imgSrc = path ? (isReview && _aiRev.annotated ? `/api/render_detected/${path}` : `/api/raw_image/${path}`) : '';
+    const imgPane = path ? `
+        <div style="flex:999 1 480px; min-width:0; background:#111; position:relative; min-height:360px; display:flex; align-items:center; justify-content:center;">
+            <img src="${imgSrc}" alt="${_anEsc(n.title)}" onerror="this.style.display='none'; this.nextElementSibling.style.display='block'; var f=document.getElementById('ai-review-fix-wrap'); if(f) f.style.display='none';" style="display:block; max-width:100%; max-height:calc(100vh - 80px); object-fit:contain;">
+            <div style="display:none; color:#cbd5e1; font-size:13px; text-align:center; padding:20px; max-width:320px;">🖼️ ${_anEsc(_anTr('ai_review_img_gone_long', 'This frame is no longer on disk (old images are removed to free space). You can still decide from the details.'))}</div>
+            <div style="position:absolute; left:10px; top:10px; background:rgba(0,0,0,0.75); color:#fff; font-size:12px; padding:4px 8px; border-radius:4px;">${_anEsc(_anTr('ai_review_saved_frame', 'Saved frame · the live view keeps running'))}</div>
+            ${isReview ? `<div style="position:absolute; left:10px; bottom:10px; display:flex; gap:6px;">
+                <button type="button" onclick="aiReviewToggleImg()" style="background:rgba(0,0,0,0.75); color:#fff; border:1px solid #444; border-radius:4px; padding:4px 9px; font-size:12px; cursor:pointer;">${_anEsc(_aiRev.annotated ? _anTr('ai_review_show_raw', 'Show raw') : _anTr('ai_review_show_annotated', 'Show annotated'))}</button>
+                <a href="/api/raw_image/${path}" target="_blank" rel="noopener" style="background:rgba(0,0,0,0.75); color:#fff; border:1px solid #444; border-radius:4px; padding:4px 9px; font-size:12px; text-decoration:none;">↗</a>
+            </div>` : ''}
+        </div>` : '';
+    let facts = '';
+    if (isReview) {
+        const conf = Number(m.confidence);
+        const b = m.box;
+        const others = Array.isArray(m.frame_detections) ? m.frame_detections : [];
+        const counts = {};
+        others.forEach(d => { if (d && d.name && String(d.name)[0] !== '_') counts[d.name] = (counts[d.name] || 0) + 1; });
+        const inFrame = Object.keys(counts).sort((a, c) => counts[c] - counts[a]).slice(0, 6).map(k => `${k} ×${counts[k]}`).join(', ');
+        const when = m.frame_time || n.time;
+        facts = [
+            _aiRevFact(_anTr('ai_review_f_detection', 'Detection'), `${m['class'] || '?'}` + (Number.isFinite(conf) ? ` · ${Math.round(conf * 100)}%` : '')),
+            b ? _aiRevFact(_anTr('ai_review_f_box', 'Box size'), `${Math.round(b.xmax - b.xmin)} × ${Math.round(b.ymax - b.ymin)} px`) : '',
+            _aiRevFact(_anTr('ai_review_f_camera', 'Camera'), m.camera != null && m.camera !== '' ? String(m.camera) : '?'),
+            _aiRevFact(_anTr('ai_review_f_time', 'Time'), when ? new Date(when).toLocaleString() : '-'),
+            m.shipment ? _aiRevFact(_anTr('shipment', 'Shipment'), m.shipment) : '',
+            m.encoder != null ? _aiRevFact(_anTr('encoder', 'Encoder'), String(m.encoder)) : '',
+            inFrame ? _aiRevFact(_anTr('ai_review_f_frame', 'In this frame'), inFrame) : '',
+        ].join('');
+    }
+    const confPct = Number.isFinite(Number(m.confidence)) ? Math.round(Number(m.confidence) * 100) : null;
+    const suggestion = isReview
+        ? `<div style="border-inline-start:4px solid var(--primary-color); background:rgba(59,130,246,0.12); border-radius:6px; padding:8px 10px; font-size:12px; line-height:1.5;">
+               🤖 ${_anEsc(_anTr('ai_review_unsure', 'The model was unsure'))}${confPct != null ? ` (${confPct}%)` : ''}. ${_anEsc(_anTr('ai_review_teach', 'Your decision is saved with this frame and teaches MVE how your factory decides.'))}
+           </div>`
+        : `<div style="color:var(--text-secondary); font-size:12px; line-height:1.5; white-space:pre-wrap;">${_anEsc(n.body)}</div>`;
+    const vBtn = (v, bg, fg, label, num) => {
+        const on = n.verdict === v;
+        return `<button type="button" onclick="aiReviewDecide('${v}')" ${_aiRev.busy ? 'disabled' : ''} style="height:46px; border:${on ? '3px solid #fff' : '0'}; border-radius:6px; background:${bg}; color:${fg}; font-weight:800; font-size:14px; cursor:pointer;">${label} <span style="opacity:0.6; font-size:10px;">${num}</span></button>`;
+    };
+    const decide = isReview ? `
+        <div>
+            <div style="font-size:11px; color:var(--text-secondary); margin-bottom:5px;">${_anEsc(_anTr('ai_review_your_decision', 'Your decision'))}</div>
+            <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px;">
+                ${vBtn('ok', 'var(--success-color)', '#fff', '✓ ' + _anEsc(_anTr('ai_review_ok', 'OK')), '1')}
+                ${vBtn('grade_b', 'var(--warning-color)', '#1e293b', _anEsc(_anTr('ai_review_grade_b', 'Grade B')), '2')}
+                ${vBtn('reject', 'var(--danger-color)', '#fff', '✕ ' + _anEsc(_anTr('ai_review_reject', 'Reject')), '3')}
+            </div>
+        </div>
+        <div>
+            <div style="font-size:11px; color:var(--text-secondary); margin-bottom:5px;">${_anEsc(_anTr('ai_review_why', 'Why? (optional)'))}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:5px;">
+                ${_AN_REASONS.map(([k, key, def]) => {
+                    const on = _aiRev.reasons.has(k);
+                    return `<button type="button" aria-pressed="${on}" onclick="aiReviewToggleReason('${k}')" style="min-height:28px; padding:0 9px; border-radius:999px; font-size:11px; cursor:pointer; ${on ? 'background:var(--primary-color); color:#fff; border:1px solid var(--primary-color);' : 'background:transparent; color:var(--text-primary); border:1px solid rgba(148,163,184,0.5);'}">${_anEsc(_anTr(key, def))}</button>`;
+                }).join('')}
+            </div>
+        </div>` : `
+        <div style="display:flex; gap:6px;">
+            <button type="button" onclick="aiReviewVote(1)" style="flex:1; height:40px; border-radius:6px; cursor:pointer; font-weight:700; ${n.vote > 0 ? 'background:var(--success-color); color:#fff; border:0;' : 'background:transparent; color:var(--text-primary); border:1px solid rgba(148,163,184,0.5);'}">👍 ${_anEsc(_anTr('ai_notif_useful', 'Useful / correct'))}</button>
+            <button type="button" onclick="aiReviewVote(-1)" style="flex:1; height:40px; border-radius:6px; cursor:pointer; font-weight:700; ${n.vote < 0 ? 'background:var(--danger-color); color:#fff; border:0;' : 'background:transparent; color:var(--text-primary); border:1px solid rgba(148,163,184,0.5);'}">👎 ${_anEsc(_anTr('ai_notif_not_useful', 'Not useful / wrong'))}</button>
+        </div>`;
+    const trainer = (isReview && m.image_path)
+        ? `<button type="button" onclick="aiNotifToTrainer(${Number(n.id)})" id="ai-notif-tr-${Number(n.id)}" style="border:none; background:linear-gradient(135deg,#8b5cf6,#6d28d9); color:#fff; border-radius:4px; font-size:11px; padding:5px 10px; cursor:pointer;">📤 ${_anEsc(_anTr('ai_notif_to_trainer', 'AI Trainer'))}</button>` : '';
+    // 4.0.482 — fix the boxes in the annotation editor (same editor as the Charts tab).
+    const canFix = isReview && !!m.image_path;
+    let fixBlock = '';
+    if (canFix) {
+        const fixBtn = `<button type="button" onclick="aiReviewFixBoxes(${Number(n.id)})" style="height:34px; padding:0 12px; border-radius:6px; font-weight:700; font-size:12px; cursor:pointer; border:0; background:var(--warning-color); color:#1e293b;">✏️ ${_anEsc(_anTr('ai_review_fix_btn_long', 'Fix the boxes'))}</button>`;
+        if (n.boxes_fixed_at) {
+            fixBlock = `<div id="ai-review-fix-wrap" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12px; color:var(--success-color);">✓ ${_anEsc(_anTr('ai_review_fixed_long', 'Boxes fixed and sent to the AI Trainer'))}
+                <button type="button" onclick="aiReviewFixBoxes(${Number(n.id)})" style="background:transparent; color:var(--text-primary); border:1px solid rgba(148,163,184,0.5); border-radius:4px; font-size:11px; padding:3px 8px; cursor:pointer;">✏️ ${_anEsc(_anTr('ai_review_fix_again', 'Edit again'))}</button></div>`;
+        } else if (_aiRev.askFix || _aiNeedsFix(n)) {
+            fixBlock = `<div id="ai-review-fix-wrap" role="alert" style="border:2px solid var(--warning-color); background:rgba(245,158,11,0.12); border-radius:6px; padding:10px; display:flex; flex-direction:column; gap:8px;">
+                <div style="font-size:12px; line-height:1.5;"><b>🛠 ${_anEsc(_anTr('ai_review_ask_fix_title', 'The model got this frame wrong.'))}</b> ${_anEsc(_anTr('ai_review_ask_fix', 'Fix the boxes now (delete the wrong one, draw what it missed) so the next model learns it.'))}</div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">${fixBtn}
+                    <button type="button" onclick="aiReviewClose()" style="height:34px; padding:0 12px; border-radius:6px; font-size:12px; cursor:pointer; background:transparent; color:var(--text-primary); border:1px solid rgba(148,163,184,0.5);">${_anEsc(_anTr('ai_review_later', 'Later'))}</button></div>
+            </div>`;
+        } else {
+            fixBlock = `<div id="ai-review-fix-wrap" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--text-secondary);">${fixBtn}<span>${_anEsc(_anTr('ai_review_fix_hint', 'Boxes wrong or a defect missed? Correct them for the AI Trainer.'))}</span></div>`;
+        }
+    }
+    const prevNote = document.getElementById('ai-review-note');
+    const noteVal = prevNote ? prevNote.value : (n.note || '');
+    el.innerHTML = `
+    <div role="dialog" aria-modal="true" aria-label="${_anEsc(n.title)}" style="background:#1e293b; border:1px solid #334155; border-radius:10px; width:100%; max-width:${path ? 1080 : 560}px; max-height:calc(100vh - 40px); overflow:auto; display:flex; flex-wrap:wrap; color:var(--text-primary);">
+        ${imgPane}
+        <div style="flex:1 1 320px; min-width:0; padding:16px; display:flex; flex-direction:column; gap:12px; font-size:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+                <div style="min-width:0;">
+                    <div style="font-size:10px; font-weight:800; letter-spacing:0.05em; color:${sev.color};">${sev.icon} ${_anEsc(isReview ? _anTr('ai_review_not_sure', 'MVE IS NOT SURE') : (KINDS_LABEL(n.kind)))}</div>
+                    <h3 style="margin:3px 0 0; font-size:16px; line-height:1.3; color:var(--text-primary);">${_anEsc(n.title)}</h3>
+                    <div style="color:var(--text-secondary); font-size:10px; margin-top:2px;">${_anAgo(n.time)}${n.source === 'ai' ? ' · 🤖' : ''}</div>
+                </div>
+                <button type="button" onclick="aiReviewClose()" aria-label="Close" style="flex-shrink:0; width:34px; height:34px; background:transparent; border:1px solid #475569; color:#cbd5e1; border-radius:6px; font-size:16px; cursor:pointer;">×</button>
+            </div>
+            ${facts ? `<div style="background:rgba(15,23,42,0.6); border:1px solid rgba(51,65,85,0.8); border-radius:6px; padding:6px 10px;">${facts}</div>` : ''}
+            ${suggestion}
+            ${decide}
+            ${fixBlock}
+            <div style="display:flex; gap:5px;">
+                <input id="ai-review-note" maxlength="300" value="${_anEsc(noteVal)}" placeholder="${_anEsc(_anTr('ai_notif_why', 'Why? (optional, the AI reads this)'))}" style="flex:1; min-width:0; font-size:12px; padding:6px 8px; background:rgba(15,23,42,0.5); color:var(--text-primary); border:1px solid rgba(148,163,184,0.4); border-radius:4px;">
+                ${isReview ? '' : `<button type="button" onclick="aiReviewSaveNote()" style="font-size:12px; padding:0 10px; border-radius:4px; border:none; background:var(--primary-color); color:#fff; cursor:pointer;">${_anEsc(_anTr('save', 'Save'))}</button>`}
+            </div>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; border-top:1px solid rgba(51,65,85,0.8); padding-top:8px; font-size:10px; color:var(--text-secondary);">
+                <span>${isReview ? _anEsc(_anTr('ai_review_keys', 'Keys: 1 OK · 2 Grade B · 3 Reject · Esc close')) : ''}</span>
+                ${trainer}
+            </div>
+        </div>
+    </div>`;
+}
+function KINDS_LABEL(kind) {
+    const map = { defect_rate_jump: 'Defect rate', class_spike: 'Defect class', new_class: 'New class',
+                  camera_silent: 'Camera', disk_full: 'Disk', ram_high: 'RAM', ai_insight: 'AI insight' };
+    return (map[kind] || kind || '').toUpperCase();
+}
+function aiReviewOpen(id) {
+    const n = _aiNotif.items.find(x => x.id === id);
+    if (!n) return;
+    _aiRev.id = id;
+    _aiRev.reasons = new Set(Array.isArray(n.reasons) ? n.reasons : []);
+    _aiRev.annotated = true;
+    _aiRev.busy = false;
+    _aiRev.askFix = false;
+    const old = document.getElementById('ai-review-note');
+    if (old) old.remove();                       // start from the item's own note
+    const el = _aiRevEl();
+    _aiRevRender();
+    el.style.display = 'flex';
+    document.addEventListener('keydown', _aiRevKey, true);
+    if (!n.read) {                               // opening it = read
+        n.read = true;
+        fetch(`/api/ai_watch/notifications/${id}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vote: n.vote || 0 }) }).catch(() => {});
+    }
+}
+function aiReviewClose() {
+    const el = document.getElementById('ai-review-modal');
+    if (el) { el.style.display = 'none'; el.innerHTML = ''; }
+    document.removeEventListener('keydown', _aiRevKey, true);
+    _aiRev.id = null;
+    _anRender();
+}
+function aiReviewToggleImg() { _aiRev.annotated = !_aiRev.annotated; _aiRevRender(); }
+function aiReviewToggleReason(k) {
+    if (_aiRev.reasons.has(k)) _aiRev.reasons.delete(k); else _aiRev.reasons.add(k);
+    _aiRevRender();
+}
+function _aiRevSaved(text) {
+    const el = document.getElementById('ai-review-saved');
+    if (!el) return;
+    el.textContent = '✓ ' + text;
+    el.style.display = 'block';
+    clearTimeout(_aiRevSaved._t);
+    _aiRevSaved._t = setTimeout(() => { el.style.display = 'none'; }, 5000);
+}
+async function aiReviewDecide(verdict) {
+    const id = _aiRev.id;
+    const n = _aiNotif.items.find(x => x.id === id);
+    if (!n || _aiRev.busy) return;
+    _aiRev.busy = true;
+    const noteEl = document.getElementById('ai-review-note');
+    const note = noteEl ? noteEl.value.trim() : '';
+    const reasons = Array.from(_aiRev.reasons);
+    let ok = false, err = '';
+    try {
+        const r = await fetch(`/api/ai_watch/notifications/${id}/decision`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ verdict, reasons, note }) });
+        const d = await r.json().catch(() => ({}));
+        ok = r.ok && d.success;
+        err = d.error || ('HTTP ' + r.status);
+        if (ok) { n.verdict = d.verdict; n.reasons = d.reasons || []; n.vote = d.vote; n.read = true; if (note) n.note = note; }
+    } catch (e) { err = e.message; }
+    _aiRev.busy = false;
+    if (!ok) { alert(_anTr('ai_review_save_failed', 'Could not save the decision') + ': ' + err); _aiRevRender(); return; }
+    const v = _AN_VERDICT[verdict];
+    _aiRevSaved(`${_anTr(v.key, v.lbl)} ${_anTr('ai_review_saved', 'saved')}: ${n.title}`);
+    fetchAiNotifications();
+    fetchAiLearning();
+    // 4.0.482 — the model got it wrong: keep the window open and ask for the box fix
+    if (_aiNeedsFix(n)) { _aiRev.askFix = true; _aiRevRender(); return; }
+    aiReviewClose();
+}
+// 4.0.482 — open the frame in the annotation editor (annotate.js, the Charts tab's editor).
+// It opens ON TOP of the review window; closing it returns here. A successful save fires
+// 'mve-annotation-saved' with this item's id → boxes_fixed_at is recorded.
+function aiReviewFixBoxes(id) {
+    const n = _aiNotif.items.find(x => x.id === id);
+    if (!n || !n.meta || !n.meta.image_path) return;
+    if (typeof window.openFrameInAnnotator !== 'function') {
+        alert(_anTr('ai_review_editor_missing', 'The annotation editor did not load. Reload the page (Ctrl+Shift+R).'));
+        return;
+    }
+    const m = n.meta;
+    const cls = m['class'] || '';
+    const conf = Number(m.confidence);
+    let t = null;
+    try { t = m.frame_time ? new Date(m.frame_time).getTime() : null; } catch (e) { t = null; }
+    window.openFrameInAnnotator({
+        image_path: m.image_path, shipment: m.shipment || '', t,
+        cls, classes: cls ? [cls] : [], best_confidence: Number.isFinite(conf) ? conf : 0,
+        encoder: m.encoder != null ? m.encoder : null,
+        camera_index: (m.camera != null && m.camera !== '') ? m.camera : null,
+        ai_notif_id: n.id,
+    });
+}
+window.addEventListener('mve-annotation-saved', async (e) => {
+    const id = e && e.detail && e.detail.ai_notif_id;
+    if (!id) return;
+    try {
+        const r = await fetch(`/api/ai_watch/notifications/${Number(id)}/boxes_fixed`, { method: 'POST' });
+        const d = await r.json().catch(() => ({}));
+        const n = _aiNotif.items.find(x => x.id === id);
+        if (r.ok && d.success && n) { n.boxes_fixed_at = d.boxes_fixed_at || new Date().toISOString(); n.read = true; }
+    } catch (err) { }
+    if (_aiRev.id === id) { _aiRev.askFix = false; _aiRevRender(); }
+    _anRender();
+    fetchAiNotifications();
+});
+async function aiReviewVote(vote) {
+    const n = _aiNotif.items.find(x => x.id === _aiRev.id);
+    if (!n) return;
+    if (n.vote === vote) vote = 0;
+    const noteEl = document.getElementById('ai-review-note');
+    const note = noteEl ? noteEl.value.trim() : '';
+    try {
+        await fetch(`/api/ai_watch/notifications/${n.id}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vote, note }) });
+        n.vote = vote; n.read = true; if (note) n.note = note;
+    } catch (e) { }
+    _aiRevRender();
+    fetchAiLearning();
+}
+async function aiReviewSaveNote() {
+    const n = _aiNotif.items.find(x => x.id === _aiRev.id);
+    const noteEl = document.getElementById('ai-review-note');
+    if (!n || !noteEl) return;
+    const note = noteEl.value.trim();
+    if (!note) return;
+    try {
+        await fetch(`/api/ai_watch/notifications/${n.id}/feedback`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ vote: n.vote || 0, note }) });
+        n.note = note;
+        _aiRevSaved(_anTr('ai_review_note_saved', 'Note saved'));
+    } catch (e) { }
+}
+window.aiReviewOpen = aiReviewOpen; window.aiReviewClose = aiReviewClose; window.aiReviewDecide = aiReviewDecide;
+window.aiReviewToggleImg = aiReviewToggleImg; window.aiReviewToggleReason = aiReviewToggleReason;
+window.aiReviewVote = aiReviewVote; window.aiReviewSaveNote = aiReviewSaveNote; window.aiReviewFixBoxes = aiReviewFixBoxes;
+
+// 4.0.478 — keep the shipment id on ONE line: shrink its font (18 → 10 px) until it fits.
+function _fitShipmentText() {
+    const el = document.getElementById('shipment-text');
+    const box = document.getElementById('shipment-value');
+    if (!el || !box || !box.offsetParent) return;
+    let size = 18;
+    box.style.fontSize = size + 'px';
+    while (size > 10 && el.scrollWidth > el.clientWidth + 1) {
+        size -= 1;
+        box.style.fontSize = size + 'px';
+    }
+}
+(function () {
+    const el = document.getElementById('shipment-text');
+    if (!el || typeof MutationObserver === 'undefined') return;
+    let last = null;
+    new MutationObserver(() => {
+        if (el.textContent === last) return;
+        last = el.textContent;
+        _fitShipmentText();
+    }).observe(el, { childList: true, characterData: true, subtree: true });
+    window.addEventListener('resize', _fitShipmentText);
+    // also catch "shown again after editing" and tab switches (hidden → no size): cheap check
+    setInterval(() => { if (el.offsetParent && el.scrollWidth > el.clientWidth + 1) _fitShipmentText(); }, 3000);
+    window._fitShipmentText = _fitShipmentText;
+})();
+
+window.aiNotifVote = aiNotifVote; window.aiNotifSaveNote = aiNotifSaveNote;
+window.aiNotifToTrainer = aiNotifToTrainer; window.aiNotifRun = aiNotifRun; window.aiNotifReadAll = aiNotifReadAll;
 
 // Start Server-Sent Events for real-time status updates (replaces all polling)
 startStatusStream();
@@ -4094,6 +4808,11 @@ _mvePoll(fetchInferenceStats, 2000, true);  // Update every 2 seconds
 // Initial system metrics fetch and set up refresh interval
 fetchSystemMetrics();
 _mvePoll(fetchSystemMetrics, 3000, true);  // Update every 3 seconds
+
+// 4.0.477 — AI notifications feed
+fetchAiNotifications(); fetchAiLearning();
+_mvePoll(fetchAiNotifications, 20000, true);
+_mvePoll(fetchAiLearning, 120000, true);
 
 // Polling disabled - using SSE for audio alerts now
 

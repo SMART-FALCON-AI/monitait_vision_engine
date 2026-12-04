@@ -17,7 +17,8 @@ router = APIRouter()
 def get_procedures(request: Request):
     """Get current ejection procedures."""
     config = getattr(request.app.state, 'timeline_config', {})
-    return {'procedures': config.get('procedures', [])}
+    from services.line_metrics import with_ids
+    return {'procedures': with_ids(config.get('procedures', []))}      # 4.0.494 — the editor needs an id
 
 
 def _num(v, kind, field, where):
@@ -83,10 +84,52 @@ def _clean_procedures(procs):
                         r.pop(f, None)
                     else:
                         r[f] = v
+            # 4.0.486 — area rules: px (pixels², default) / mm2 / pct (% of the frame)
+            if "area_unit" in r:
+                u = str(r.get("area_unit") or "px").strip().lower()
+                if u not in ("px", "mm2", "pct"):
+                    raise ValueError(f"{rw}: 'area_unit' must be px, mm2 or pct (got {r.get('area_unit')!r})")
+                r["area_unit"] = u
+            if r.get("condition") == "line_metric":           # 4.0.492
+                from services.line_metrics import clean_rule
+                clean_rule(r, rw)
             clean_rules.append(r)
         p["rules"] = clean_rules
+        # 4.0.492 — eject (default) / notify (message only) / shipment_close
+        act = str(p.get("action") or "eject").strip().lower()
+        if act not in ("eject", "notify", "shipment_close"):
+            raise ValueError(f"{where}: unknown action {p.get('action')!r}")
+        if "action" in p:
+            p["action"] = act
+        # a line / watcher condition stays true for minutes: it would close shipment after shipment
+        if act == "shipment_close" and any(r.get("condition") == "line_metric" for r in clean_rules):
+            raise ValueError(f"{where}: a line / watcher rule cannot close the shipment")
+        if "notify" in p:                                     # 4.0.495
+            from services.notify import clean_notify
+            nt = clean_notify(p.get("notify"), where)
+            if nt is None:
+                p.pop("notify")
+            else:
+                p["notify"] = nt
+        if not p.get("id"):
+            from services.line_metrics import stable_id
+            p["id"] = stable_id(p)                            # notifications refer to it
         out.append(p)
-    return out
+    from services.line_metrics import with_ids
+    return with_ids(out)
+
+
+@router.get("/api/rule_targets")
+def rule_targets():
+    """4.0.492 — the lines, watchers and cameras a rule can test; the channels it can notify."""
+    try:
+        from services.line_metrics import METRICS, targets
+        from services.notify import public_config
+        return dict(targets(), metrics=METRICS, channels=[{"id": c["id"], "name": c["name"], "ready": bool(c["enabled"] and c["has_token"] and c["chat_id"])}
+                                                          for c in public_config()["channels"]])
+    except Exception as e:
+        logger.warning(f"rule targets failed: {e}")
+        return {"watchers": [], "lines": [], "metrics": {}, "error": str(e)}
 
 
 @router.post("/api/procedures")

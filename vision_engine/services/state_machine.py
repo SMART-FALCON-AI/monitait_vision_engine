@@ -44,6 +44,14 @@ class CapturePhase:
     cameras: List[int] = field(default_factory=lambda: [1, 2, 3])  # Camera IDs to capture in this phase
     steps: int = 1  # Step/encoder count threshold (1 = every step, -1 = infinite loop)
     analog: int = -1  # Analog value threshold (-1 = disabled)
+    # 4.0.474 — "All cameras": the phase captures every camera MVE has right now, including
+    # ones hot-plugged later (`cameras` is then only what was there when it was saved).
+    all_cameras: bool = False
+
+    def camera_ids(self, all_ids=None) -> List[int]:
+        if self.all_cameras and all_ids is not None:
+            return sorted(int(c) for c in all_ids)
+        return list(self.cameras)
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -51,7 +59,8 @@ class CapturePhase:
             "delay": self.delay,
             "cameras": self.cameras,
             "steps": self.steps,
-            "analog": self.analog
+            "analog": self.analog,
+            "all_cameras": bool(self.all_cameras),
         }
 
     @classmethod
@@ -91,7 +100,8 @@ class CapturePhase:
             delay=delay,
             cameras=cam_ids,
             steps=int(data.get('steps', 1)),  # Default: 1 step change
-            analog=int(data.get('analog', -1))
+            analog=int(data.get('analog', -1)),
+            all_cameras=bool(data.get('all_cameras', False)),
         )
 
 
@@ -159,11 +169,12 @@ class State:
         analog_met = self.analog < 0 or analog_value >= self.analog
         return steps_met and analog_met
 
-    def get_all_cameras(self) -> List[int]:
-        """Get all cameras used across all phases."""
+    def get_all_cameras(self, all_ids=None) -> List[int]:
+        """Get all cameras used across all phases (all_ids = MVE's cameras now, for
+        'All cameras' phases)."""
         cameras = []
         for phase in self.phases:
-            cameras.extend(phase.cameras)
+            cameras.extend(phase.camera_ids(all_ids))
         return list(set(cameras))
 
     def is_camera_active(self, camera_id: int) -> bool:
@@ -219,6 +230,28 @@ class State:
         )
 
 
+# 4.0.475 — named by light + trigger (operator's choice): Encoder = one capture per encoder
+# step, -Fast = 0.01 s light settle, Timer = every 5 s, independent of the encoder.
+DEFAULT_STATE_NAMES = ["TopLight-Encoder", "TopLight-Encoder-Fast", "TopLight-Timer",
+                       "BackLight-Encoder", "BackLight-Encoder-Fast", "BackLight-Timer",
+                       "Dual-Encoder", "Dual-Encoder-Fast", "Dual-Timer"]
+DEFAULT_STATES_VERSION = 2   # bump when the built-in set changes: sites get the new ones once
+
+
+def default_states() -> List['State']:
+    """4.0.474 — the 9 built-in states, in this order."""
+    U, B = "U_ON_B_OFF", "U_OFF_B_ON"
+    kinds = {"-Encoder": (0.1, 1), "-Encoder-Fast": (0.01, 1), "-Timer": (5.0, -1)}
+    out = []
+    for base, modes in (("TopLight", [U]), ("BackLight", [B]), ("Dual", [B, U])):
+        for suffix, (delay, steps) in kinds.items():
+            phases = [CapturePhase(light_mode=m, delay=delay, cameras=[], all_cameras=True,
+                                   steps=(steps if i == 0 else -1), analog=-1)
+                      for i, m in enumerate(modes)]
+            out.append(State(name=base + suffix, phases=phases))
+    return out
+
+
 class StateManager:
     """Manages state transitions and camera capture synchronization.
 
@@ -255,42 +288,26 @@ class StateManager:
         self._init_default_states()
 
     def _init_default_states(self):
-        """Initialize default states using all detected cameras.
+        """4.0.474 — the built-in states (instead of one 'default'): TopLight / BackLight /
+        Dual, each -Encoder, -Encoder-Fast and -Timer, all on 'All cameras'. TopLight = U light,
+        BackLight = B light, Dual = B then U. See DEFAULT_STATE_NAMES (4.0.475 names).
+        A site's saved states load over these (see apply_states_from_config)."""
+        self.states = {}
+        for st in default_states():
+            self.states[st.name] = st
+        self.current_state = self.states["TopLight-Encoder"]
+        # ids are given by ensure_ids() AFTER the saved states load, so a built-in state
+        # never takes (or changes) the id of one of the site's own states
 
-        Creates a simple default state that captures all available cameras
-        with a single phase (U_ON_B_OFF light, 0.1s delay).
-        Steps=-1 means capture on any encoder change.
-        """
-        # Determine available camera IDs based on watcher's initialized cameras
-        if self.watcher and hasattr(self.watcher, 'camera_paths') and self.watcher.camera_paths:
-            num_cameras = len(self.watcher.camera_paths)
-            all_camera_ids = list(range(1, num_cameras + 1))
-        else:
-            # No cameras available
-            num_cameras = 0
-            all_camera_ids = []
-
-        if num_cameras > 0:
-            logger.info(f"Initializing default state with {num_cameras} camera(s): {all_camera_ids}")
-        else:
-            logger.info("Initializing default state with no cameras. Add cameras via IP Camera Discovery.")
-
-        # Default state: Single phase capturing all cameras with 0.1s delay
-        # steps=1 means trigger on every 1 step change (default)
-        self.states["default"] = State(
-            name="default",
-            phases=[
-                CapturePhase(
-                    light_mode="U_ON_B_OFF",
-                    delay=0.1,
-                    cameras=all_camera_ids,
-                    steps=1,  # 1 = capture on every step change
-                    analog=-1  # -1 = no analog threshold
-                )
-            ],
-            light_status_check=False
-        )
-        self.current_state = self.states["default"]
+    def ensure_ids(self):
+        """4.0.474 — every state without an id gets the next free one (max + 1)."""
+        with self.state_lock:
+            used = [getattr(s, "id", 0) or 0 for s in self.states.values()]
+            nxt = max(used, default=0) + 1
+            for st in self.states.values():
+                if not getattr(st, "id", 0):
+                    st.id = nxt
+                    nxt += 1
 
     def add_state(self, state: State) -> bool:
         """Add or update a named state."""
@@ -325,9 +342,6 @@ class StateManager:
         """Remove a named state."""
         try:
             with self.state_lock:
-                if name == "default":
-                    logger.warning("Cannot remove default state")
-                    return False
                 if name in self.states:
                     del self.states[name]
                     logger.info(f"Removed state: {name}")
@@ -397,7 +411,7 @@ class StateManager:
             logger.debug(f"Skipping state camera override (no service config available): {e}")
             return
 
-        cam_ids = state.get_all_cameras()
+        cam_ids = state.get_all_cameras(list(self.watcher.cameras.keys()))
         for cid in cam_ids:
             cam = self.watcher.cameras.get(cid) if isinstance(self.watcher.cameras, dict) else None
             if cam is None or not getattr(cam, "camera", None):

@@ -564,6 +564,12 @@ async function submitAnnotations() {
                    + (oldIds.length ? ` Replaced the ${oldIds.length} sent before.` : '')
                    + (leftOver ? ` ✗ ${leftOver} earlier box(es) could not be removed on the trainer.` : ''),
                    leftOver > 0);
+        // 4.0.482 — opened from a dashboard review item: tell the review queue the boxes were fixed.
+        try {
+            const it = window._currentDefectItem;
+            if (it && it.ai_notif_id) window.dispatchEvent(new CustomEvent('mve-annotation-saved',
+                { detail: { ai_notif_id: it.ai_notif_id, boxes: payload.length } }));
+        } catch (e) {}
     } finally {
         _annotateSaving = false;
         _enableSubmit(true);

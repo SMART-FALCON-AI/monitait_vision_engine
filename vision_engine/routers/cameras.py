@@ -11,6 +11,7 @@ from services.camera import (CameraBuffer, safe_source, mask_url_password, scan_
 import base64
 import cv2
 import os
+import threading
 import time
 import logging
 
@@ -40,6 +41,8 @@ def _live_cam_path(watcher, cam_id, cam):
     src = getattr(cam, "source", None) if cam is not None else None
     if isinstance(src, str) and src.startswith("/dev/video"):
         return src
+    if isinstance(src, str) and getattr(cam, "_config_bypath", None):
+        return src   # 4.0.466 — waiting on its empty port: never its old boot node number (another camera's now)
     return boot
 
 
@@ -50,6 +53,7 @@ def get_cameras_status(request: Request):
     if watcher is None:
         return JSONResponse(content={"error": "Watcher not initialized"}, status_code=503)
 
+    # 4.0.473 — new USB cameras are added by the hot-plug thread (main.py), not by this GET
     cameras = []
     # Use dynamic cameras dict
     for cam_id, cam in list(watcher.cameras.items()):   # 4.0.442 — a copy (hot-add / reconciler mutate it)
@@ -76,12 +80,15 @@ def get_cameras_status(request: Request):
         # operators see the STABLE physical-USB-port identifier next to (or
         # instead of) the fragile /dev/videoN index. Only relevant for USB.
         by_path = None
-        if is_usb and cam_path and cam_path.startswith('/dev/video'):
-            try:
-                from services.camera import _by_path_for_video_node
-                by_path = _by_path_for_video_node(cam_path)
-            except Exception:
-                by_path = None
+        if is_usb:
+            # 4.0.466 — the camera's OWN port (what it is bound to), even while that port is empty
+            by_path = getattr(cam, '_config_bypath', None)
+            if not by_path and cam_path and cam_path.startswith('/dev/video'):
+                try:
+                    from services.camera import _by_path_for_video_node
+                    by_path = _by_path_for_video_node(cam_path)
+                except Exception:
+                    by_path = None
 
         cam_info = {
             "id": cam_id,
@@ -100,6 +107,16 @@ def get_cameras_status(request: Request):
                                  if getattr(cam, 'last_frame_time', None) else None),
             "frozen_reconnects": getattr(cam, 'frozen_reconnects', 0),
         }
+
+        # 4.0.466 — a USB camera waiting on its empty port says so on its card
+        if is_usb and not is_connected:
+            try:
+                from services.camera import camera_port_problems
+                _pp = camera_port_problems().get(str(cam_id))
+                if _pp:
+                    cam_info["error"] = _pp
+            except Exception:
+                pass
 
         # Add IP camera specific info
         if metadata.get("type") == "ip":
@@ -149,6 +166,7 @@ def get_cameras_status(request: Request):
                         "roi_ymax": getattr(cam, 'roi_ymax', 720),
                         "pixel_format": saved.get("basler.pixel_format"),
                         "px_per_mm": getattr(cam, 'px_per_mm', None),   # 4.0.453 — see below
+                        "px_scale_unit": getattr(cam, 'px_scale_unit', 'mm'),
                     }
                 else:
                     # Existing UVC / IP path — untouched.
@@ -178,88 +196,372 @@ def get_cameras_status(request: Request):
                         # so the field rendered blank and every Apply (an exposure tweak) sent
                         # px_per_mm=null: the calibration was cleared and auto-saved away.
                         "px_per_mm": getattr(cam, 'px_per_mm', None),
+                        "px_scale_unit": getattr(cam, 'px_scale_unit', 'mm'),
                     }
             except:
                 cam_info["config"] = {}
         cameras.append(cam_info)
 
-    # 4.0.370 — also surface DETECTED-but-unconfigured USB cameras, so a newly
-    # plugged-in camera is VISIBLE in the list (configured=False) instead of being
-    # silently ignored — the operator can then add it. Enumerate the stable
-    # /dev/v4l/by-path capture symlinks and skip any already bound to a config
-    # camera (whether it's currently up OR down).
+    # 4.0.466 — a SAVED USB camera that did not open keeps its card, with the reason
+    # (empty port, or saved on another camera's port). It used to vanish from the list.
+    try:
+        from services.camera import camera_port_problems, usb_port_label, same_usb_port
+        _problems = camera_port_problems()
+        _running = {c["id"] for c in cameras}
+        _all = {str(k): v for k, v in ((load_service_config() or {}).get("cameras") or {}).items()
+                if isinstance(v, dict)}
+        for _k, _c in _all.items():
+            if (not str(_k).isdigit() or int(_k) in _running or not _c.get("enabled", True)
+                    or str(_c.get("type") or "usb").lower() != "usb"):
+                continue
+            _src = str(_c.get("source") or "")
+            _shared = bool(_src) and any(j != _k and v.get("enabled", True) and same_usb_port(v.get("source"), _src)
+                                         for j, v in _all.items())
+            if not _src:
+                _why = "No USB port saved for this camera. Give it its port: 'Use this port' on a detected camera."
+            else:
+                _why = _problems.get(str(_k)) or (f"Not running yet (USB port {usb_port_label(_src)}) — "
+                                                  f"it opens by itself within seconds.")
+            cameras.append({
+                "id": int(_k), "path": _src,
+                "by_path": _src if _src.startswith("/dev/v4l/by-path/") else None,
+                "name": _c.get("name") or f"Camera {_k}", "type": "usb",
+                "connected": False, "running": False,
+                "device_exists": bool(_src) and os.path.exists(_src),
+                "port": usb_port_label(_src),
+                "shared_port": _shared,
+                "error": _why,
+            })
+    except Exception as e:
+        logger.warning("saved-camera listing failed: %s", e)
+
+    # 4.0.473 — no 'Detected' cards: a camera on a free port is added by the hot-plug
+    # thread within seconds and listed here as a normal numbered camera.
     for c in cameras:
         c["configured"] = True
-    try:
-        import glob as _glob
-        from services.camera import _by_path_for_video_node as _bp_for
-        used = set()
-        for c in cameras:
-            if c.get("by_path"):
-                used.add(c["by_path"])
-            p = c.get("path") or ""
-            if isinstance(p, str) and p.startswith("/dev/video"):
-                b = _bp_for(p)
-                if b:
-                    used.add(b)
-        try:  # also cover configured-but-DOWN cameras via their persisted by-path source
-            for _c in (load_service_config() or {}).get("cameras", {}).values():
-                s = str((_c or {}).get("source") or "")
-                if s.startswith("/dev/v4l/by-path/"):
-                    used.add(s)
-        except Exception:
-            pass
-        next_id = max([c["id"] for c in cameras], default=0) + 1
-        for link in sorted(_glob.glob('/dev/v4l/by-path/*-video-index0')):
-            if link in used:
-                continue
-            node = os.path.realpath(link)
-            cameras.append({
-                "id": next_id, "path": node, "by_path": link,
-                "name": "Detected camera (not configured)", "type": "usb",
-                "connected": False, "running": False,
-                "device_exists": os.path.exists(node),
-                "configured": False, "detected": True,
-            })
-            next_id += 1
-    except Exception as e:
-        logger.warning("detected-camera enumeration failed: %s", e)
-
     return JSONResponse(content=cameras)
+
+
+_AUTO_ADD_LOCK = threading.Lock()
+_AUTO_ADD_LAST = [0.0]
+
+
+def _add_usb_camera(watcher, by_path, name=None):
+    """4.0.471 — save a camera on a USB port no saved camera owns, under the next free
+    number with the default settings (same defaults the old Add button used), and open it
+    now. Returns the new id, or raises FileExistsError if the port is already a camera's."""
+    from config import mutate_service_config
+    from services.camera import same_usb_port
+    out = {}
+
+    def _edit(svc):
+        cams = svc.get("cameras") or {}
+        for _c in cams.values():
+            if same_usb_port((_c or {}).get("source"), by_path):   # by device, not by name
+                raise FileExistsError(f"camera already configured on {by_path}")
+        ids = [int(k) for k in cams.keys() if str(k).isdigit()]
+        ids += [int(k) for k in (getattr(watcher, "cameras", None) or {}).keys() if str(k).isdigit()]
+        new_id = (max(ids) + 1) if ids else 1
+        tmpl = cams.get(str(min(int(k) for k in cams if str(k).isdigit()))) if any(str(k).isdigit() for k in cams) else {}
+        def _g(k, dflt): return (tmpl or {}).get(k, dflt)
+        cc = {
+            "name": str(name or f"USB Camera {new_id}"), "type": "usb",
+            "source": by_path,
+            "fps": _g("fps", 10), "gain": _g("gain", 100), "exposure": _g("exposure", 10),
+            "brightness": _g("brightness", 100), "contrast": _g("contrast", 0), "saturation": _g("saturation", 50),
+            "auto_exposure": False, "auto": True, "px_per_mm": None,   # 4.0.474 — hot-plugged = Auto
+            "roi_enabled": False, "roi_xmin": 0, "roi_ymin": 0, "roi_xmax": 1280, "roi_ymax": 720,
+        }
+        cams[str(new_id)] = cc
+        svc["cameras"] = cams
+        out["id"], out["cc"] = new_id, cc
+
+    if not mutate_service_config(_edit):
+        raise RuntimeError("failed to save the configuration")
+    if watcher is not None and out["id"] not in watcher.cameras:
+        _open_saved_usb(watcher, out["id"], out["cc"])
+    logger.info(f"[CAM-ADD] new camera on {by_path} added as camera {out['id']}")
+    return out["id"]
+
+
+def _join_active_state(sm, cid):
+    """4.0.473 — a hot-plugged camera is photographed at once: it joins the first phase of
+    the ACTIVE state (live + saved). Other states are left as the operator made them."""
+    if sm is None or cid is None:
+        return
+    try:
+        with sm.state_lock:
+            st = sm.current_state
+            if (st is None or not st.phases or cid in st.get_all_cameras()
+                    or any(getattr(p, "all_cameras", False) for p in st.phases)):
+                return   # 4.0.474 — an 'All cameras' phase already takes it
+            st.phases[0].cameras = list(st.phases[0].cameras) + [int(cid)]
+            name = st.name
+        from config import mutate_service_config
+
+        def _fn(config):
+            config["states"] = {n: s.to_dict() for n, s in sm.states.items()}
+            config["current_state_name"] = sm.current_state.name if sm.current_state else "default"
+        mutate_service_config(_fn)
+        logger.info(f"[CAM-ADD] camera {cid} joined active state '{name}' (phase 1)")
+    except Exception as e:
+        logger.warning(f"[CAM-ADD] camera {cid} could not join the active state: {e}")
+
+
+def _auto_add_detected_usb(watcher, force=False, state_manager=None):
+    """4.0.471 — every USB port that has a camera but no saved camera gets one: added under
+    the next number and opened (no 'DETECTED — NOT IN USE' card, no restart). A saved camera's
+    port stays its own even while that camera is unplugged, so this never takes it over."""
+    if watcher is None:
+        return []
+    now = time.monotonic()
+    if not force and now - _AUTO_ADD_LAST[0] < 10:
+        return []
+    if not _AUTO_ADD_LOCK.acquire(blocking=False):
+        return []
+    added = []
+    try:
+        _AUTO_ADD_LAST[0] = now
+        import glob as _glob
+        from services.camera import same_usb_port
+        links = sorted(_glob.glob('/dev/v4l/by-path/*-video-index0'))
+        if not links:
+            return []
+        _cfg_cams = [c for c in ((load_service_config() or {}).get("cameras") or {}).values() if isinstance(c, dict)]
+        saved = [str(c.get("source") or "") for c in _cfg_cams]
+        # 4.0.473 — a port belongs to its camera for good (even while unplugged), so a camera
+        # on any other free port is simply the next camera: no waiting, no card, no question.
+        for link in links:
+            if not os.path.exists(link) or any(same_usb_port(s, link) for s in saved):
+                continue
+            busy = False
+            for rc in list((getattr(watcher, "cameras", None) or {}).values()):
+                if getattr(rc, "is_ip_camera", True):
+                    continue
+                if (same_usb_port(getattr(rc, "_config_bypath", None), link)
+                        or same_usb_port(getattr(rc, "source", None), link)):
+                    busy = True   # a running camera already streams this device
+                    break
+            if busy:
+                continue
+            try:
+                _nid = _add_usb_camera(watcher, link)
+                added.append(_nid)
+                _join_active_state(state_manager, _nid)
+            except FileExistsError:
+                pass
+            except Exception as e:
+                logger.warning(f"[CAM-ADD] could not add the camera on {link}: {e}")
+    finally:
+        _AUTO_ADD_LOCK.release()
+    return added
 
 
 @router.post("/api/cameras/add-detected")
 def add_detected_camera(request: Request, _mve_body=Depends(_json_body_dep)):
-    """4.0.370 — add a DETECTED-but-unconfigured USB camera (by its stable by-path)
-    to the config as a new camera. Persists; the camera opens on the next restart."""
+    """4.0.370 — add a USB camera (by its stable by-path) as a new camera.
+    4.0.471 — it opens at once (no restart); normally this happens by itself."""
     try:
         body = _req_body(_mve_body)
         by_path = str(body.get("by_path") or "").strip()
         if not by_path.startswith("/dev/v4l/by-path/"):
             return JSONResponse({"error": "by_path (a /dev/v4l/by-path/… source) required"}, status_code=400)
-        svc = load_service_config() or {}
-        cams = dict(svc.get("cameras") or {})
-        for _c in cams.values():
-            if str((_c or {}).get("source") or "") == by_path:
-                return JSONResponse({"error": "camera already configured", "source": by_path}, status_code=409)
-        ids = [int(k) for k in cams.keys() if str(k).isdigit()]
-        new_id = (max(ids) + 1) if ids else 1
-        tmpl = cams[str(min(ids))] if ids else {}
-        def _g(k, dflt): return (tmpl or {}).get(k, dflt)
-        cams[str(new_id)] = {
-            "name": str(body.get("name") or f"USB Camera {new_id}"), "type": "usb",
-            "source": by_path,
-            "fps": _g("fps", 10), "gain": _g("gain", 100), "exposure": _g("exposure", 10),
-            "brightness": _g("brightness", 100), "contrast": _g("contrast", 0), "saturation": _g("saturation", 50),
-            "auto_exposure": _g("auto_exposure", False), "auto": _g("auto", False), "px_per_mm": None,
-            "roi_enabled": False, "roi_xmin": 0, "roi_ymin": 0, "roi_xmax": 1280, "roi_ymax": 720,
-        }
-        svc["cameras"] = cams
-        save_service_config(svc)
-        return {"ok": True, "id": new_id, "source": by_path,
-                "note": "Added. Restart the vision engine to open it."}
+        watcher = getattr(request.app.state, "watcher_instance", None)
+        with _AUTO_ADD_LOCK:
+            new_id = _add_usb_camera(watcher, by_path, body.get("name"))
+        return {"ok": True, "id": new_id, "source": by_path}
+    except FileExistsError:
+        return JSONResponse({"error": "camera already configured", "source": by_path}, status_code=409)
     except Exception as e:
         logger.warning("add-detected camera failed: %s", e)
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+_PORT_SET_LOCK = threading.Lock()
+
+
+def _open_saved_usb(watcher, cid, cc):
+    """4.0.466 — start a SAVED USB camera on its own port, under its own number (waits on
+    the port if it is empty). Used by the port picker; boot does the same in the watcher."""
+    from services.camera import apply_camera_config_from_saved, set_camera_port_problem, usb_port_label
+    bp = str(cc.get("source") or "")
+    cam = CameraBuffer(bp, exposure=cc.get('exposure', 100), gain=cc.get('gain', 100),
+                       brightness=cc.get('brightness', 100), contrast=cc.get('contrast', 0),
+                       saturation=cc.get('saturation', 50), fps=cc.get('fps', 10),
+                       roi_config=cc if cc.get('roi_enabled') else None,
+                       auto_exposure=cc.get('auto_exposure', False), auto=cc.get('auto', False))
+    apply_camera_config_from_saved(cam, cc)
+    watcher.cameras[cid] = cam
+    while len(watcher.camera_paths) < cid:
+        watcher.camera_paths.append(None)
+    watcher.camera_paths[cid - 1] = bp
+    watcher.camera_metadata[cid] = {"name": cc.get("name") or f"USB Camera {cid}",
+                                    "type": "usb", "path": bp, "source": bp}
+    set_camera_port_problem(cid, None if os.path.exists(bp) else (
+        f"No camera answers on its USB port {usb_port_label(bp)}. Check the cable; "
+        f"it opens by itself when its camera answers on that port."))
+    logger.info(f"[CAM-PORT] camera {cid} started on USB port {usb_port_label(bp)}")
+    return cam
+
+
+def _open_unblocked_cameras(watcher, cams):
+    """4.0.466 — saved USB cameras NOT opened at boot because another camera was saved on
+    their port: once a port edit leaves one alone on its port, it opens now (no restart)."""
+    from services.camera import same_usb_port
+    opened = []
+    for k, c in (cams or {}).items():
+        c = c if isinstance(c, dict) else {}
+        src = str(c.get("source") or "")
+        if (not str(k).isdigit() or int(k) in watcher.cameras or not c.get("enabled", True)
+                or str(c.get("type") or "usb").lower() != "usb" or not src.startswith("/dev/v4l/by-path/")):
+            continue
+        if any(str(j) != str(k) and isinstance(d, dict) and d.get("enabled", True)
+               and same_usb_port(d.get("source"), src) for j, d in cams.items()):
+            continue                     # still shares its port with another (enabled) saved camera
+        if any(not getattr(rc, "is_ip_camera", True) and same_usb_port(getattr(rc, "_config_bypath", None), src)
+               for rc in list(watcher.cameras.values())):
+            continue                     # a running camera is on that port
+        _open_saved_usb(watcher, int(k), c)
+        opened.append(int(k))
+    return opened
+
+
+@router.post("/api/camera/{camera_id}/port")
+def set_camera_port(camera_id: int, request: Request, _mve_body=Depends(_json_body_dep)):
+    """4.0.466 — the operator sets which USB port a SAVED camera is on (body: {by_path}).
+    Besides a config upload this is the ONLY way a USB camera's port changes: nothing at
+    runtime rewrites it. The camera follows the new port at once (a running one re-opens
+    on it; one that is not running is started on it), and a camera that was blocked by
+    sharing a port with this one opens too."""
+    from config import mutate_service_config, explicit_port_edit, load_service_config as _lsc
+    from services.camera import usb_port_label, same_usb_port
+    try:
+        body = _req_body(_mve_body)
+        by_path = str(body.get("by_path") or "").strip()
+        if not (by_path.startswith("/dev/v4l/by-path/") and by_path.endswith("-video-index0")):
+            return JSONResponse({"error": "by_path must be a /dev/v4l/by-path/…-video-index0 USB port"}, status_code=400)
+        if not os.path.exists(by_path):
+            return JSONResponse({"error": f"no camera is plugged into USB port {usb_port_label(by_path)}"}, status_code=400)
+        key = str(camera_id)
+        watcher = request.app.state.watcher_instance
+        with _PORT_SET_LOCK:     # one port change at a time (two tabs / double click)
+            # a RUNNING camera bound to this port (or streaming its device) is that port's camera
+            for rid, rc in list((getattr(watcher, "cameras", None) or {}).items()):
+                if rid == camera_id or getattr(rc, "is_ip_camera", True):
+                    continue
+                _streams = callable(getattr(rc, "_capture_open", None)) and rc._capture_open()
+                if (same_usb_port(getattr(rc, "_config_bypath", None), by_path)
+                        or (_streams and same_usb_port(getattr(rc, "source", None), by_path))):
+                    return JSONResponse({"error": f"USB port {usb_port_label(by_path)} is camera {rid}'s port"},
+                                        status_code=409)
+            result = {}
+
+            def _edit(svc):
+                cams = svc.get("cameras") or {}
+                if key not in cams:
+                    raise LookupError(f"camera {camera_id} is not saved")
+                if str((cams[key] or {}).get("type") or "usb").lower() != "usb":
+                    raise ValueError(f"camera {camera_id} is not a USB camera")
+                for k, c in cams.items():
+                    if str(k) != key and same_usb_port((c or {}).get("source"), by_path):
+                        raise FileExistsError(f"USB port {usb_port_label(by_path)} is already camera {k}'s port")
+                result["old"] = str((cams[key] or {}).get("source") or "")
+                cams[key] = {**(cams[key] or {}), "source": by_path}
+                result["cfg"] = dict(cams[key])
+                svc["cameras"] = cams
+
+            try:
+                with explicit_port_edit():                 # the operator's port edit (PORT-LOCK)
+                    saved = mutate_service_config(_edit)   # atomic read-check-write
+            except LookupError as e:
+                return JSONResponse({"error": str(e)}, status_code=404)
+            except FileExistsError as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            if not saved:
+                return JSONResponse({"error": "failed to save the configuration"}, status_code=500)
+            logger.warning(f"[CAM-PORT] camera {camera_id}: USB port {usb_port_label(result['old'])} -> "
+                           f"{usb_port_label(by_path)} (set by the operator)")
+            if watcher is None:
+                return {"ok": True, "id": camera_id, "port": usb_port_label(by_path),
+                        "note": "Saved. It opens on this port at the next start."}
+            cam = watcher.cameras.get(camera_id)
+            if cam is not None:
+                if hasattr(cam, "set_port"):
+                    cam.set_port(by_path)     # re-opens on the new port between reads
+                from services.camera import set_camera_port_problem
+                set_camera_port_problem(camera_id, None)
+            elif result["cfg"].get("enabled", True):
+                _open_saved_usb(watcher, camera_id, result["cfg"])
+            also = _open_unblocked_cameras(watcher, (_lsc() or {}).get("cameras") or {})
+        note = "Saved; the camera is on this port now."
+        if also:
+            note += f" Camera(s) {', '.join(map(str, also))} no longer share a port and opened too."
+        return {"ok": True, "id": camera_id, "port": usb_port_label(by_path), "opened": True,
+                "also_opened": also, "note": note}
+    except Exception as e:
+        logger.warning("set camera port failed: %s", e)
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@router.post("/api/camera/{camera_id}/keep-port")
+def keep_camera_port(camera_id: int, request: Request):
+    """4.0.466 — two or more saved cameras on ONE USB port: none of them opens (one entry
+    is certainly wrong). The operator, looking at the line, says which camera really is
+    on that port: it keeps the port and opens; the others lose it (no port saved) and get
+    their own with 'Use this port' on a detected camera."""
+    from config import mutate_service_config, explicit_port_edit
+    from services.camera import usb_port_label, same_usb_port, set_camera_port_problem
+    try:
+        key = str(camera_id)
+        watcher = request.app.state.watcher_instance
+        with _PORT_SET_LOCK:
+            result = {}
+
+            def _edit(svc):
+                cams = svc.get("cameras") or {}
+                me = cams.get(key)
+                if not isinstance(me, dict):
+                    raise LookupError(f"camera {camera_id} is not saved")
+                src = str(me.get("source") or "")
+                if str(me.get("type") or "usb").lower() != "usb" or not src.startswith("/dev/v4l/by-path/"):
+                    raise ValueError(f"camera {camera_id} has no saved USB port")
+                others = [k for k, c in cams.items() if str(k) != key and isinstance(c, dict)
+                          and str(c.get("type") or "usb").lower() == "usb" and same_usb_port(c.get("source"), src)]
+                for k in others:
+                    cams[k] = {**cams[k], "source": ""}
+                result.update(others=others, cfg=dict(me), port=src)
+                svc["cameras"] = cams
+
+            try:
+                with explicit_port_edit():
+                    saved = mutate_service_config(_edit)
+            except LookupError as e:
+                return JSONResponse({"error": str(e)}, status_code=404)
+            except ValueError as e:
+                return JSONResponse({"error": str(e)}, status_code=400)
+            if not saved:
+                return JSONResponse({"error": "failed to save the configuration"}, status_code=500)
+            port = usb_port_label(result["port"])
+            for k in result["others"]:
+                set_camera_port_problem(k, f"No USB port saved: USB port {port} is camera {camera_id}'s. "
+                                           f"Give this camera its port with 'Use this port' on a detected camera.")
+                rc = (getattr(watcher, "cameras", None) or {}).get(int(k)) if str(k).isdigit() else None
+                if rc is not None and hasattr(rc, "shutdown"):
+                    rc.shutdown()                       # it was reading camera N's port
+                    watcher.cameras.pop(int(k), None)
+            logger.warning(f"[CAM-PORT] camera {camera_id} keeps USB port {port}; "
+                           f"camera(s) {', '.join(result['others']) or '-'} lose it (set by the operator)")
+            if watcher is not None and camera_id not in watcher.cameras and result["cfg"].get("enabled", True):
+                _open_saved_usb(watcher, camera_id, result["cfg"])
+            elif watcher is not None and camera_id in watcher.cameras:
+                set_camera_port_problem(camera_id, None)
+        return {"ok": True, "id": camera_id, "port": port, "cleared": result["others"],
+                "note": f"Camera {camera_id} is on USB port {port}"
+                        + (f"; camera(s) {', '.join(result['others'])} need their own port." if result["others"] else ".")}
+    except Exception as e:
+        logger.warning("keep camera port failed: %s", e)
         return JSONResponse({"error": str(e)}, status_code=500)
 
 
@@ -376,6 +678,12 @@ def update_camera_config(camera_id: int, request: Request, _mve_body=Depends(_js
                 updated.append('px_per_mm')
             except (TypeError, ValueError):
                 pass
+        # 4.0.486 — the unit the operator calibrated in ("1 <unit> = N px"); px_per_mm stays the
+        # one stored ratio, this only remembers how to show it again
+        if 'px_scale_unit' in body:
+            u = str(body.get('px_scale_unit') or 'mm').strip().lower()
+            cam.px_scale_unit = u if u in ('mm', 'cm', 'm', 'in') else 'mm'
+            updated.append('px_scale_unit')
 
         # Auto-save to disk so settings persist across restarts
         if updated:
@@ -509,7 +817,7 @@ def upload_config(request: Request, _mve_body=Depends(_json_body_dep)):
         return JSONResponse(content={"error": "Watcher not initialized"}, status_code=503)
 
     try:
-        from config import save_data_file, load_data_file
+        from config import save_data_file, load_data_file, explicit_port_edit
         body = _req_body(_mve_body)
         config = body.get("config")
 
@@ -533,17 +841,52 @@ def upload_config(request: Request, _mve_body=Depends(_json_body_dep)):
                 _svc["current_shipment"] = _live
                 _svc["shipment_start_encoder"] = int(getattr(watcher, "shipment_start_encoder", 0) or 0)
 
+        # 4.0.466 — one camera per USB port: a config with two cameras on the same port
+        # opens only one of them (kiancord 2026-11-04). Refuse it, saying which.
+        _svc_in = config.get("service_config", {}) if isinstance(config, dict) and "service_config" in config else config
+        from services.camera import usb_port_label, same_usb_port
+        _seen_port = []
+        _cams_in = (_svc_in.get("cameras") if isinstance(_svc_in, dict) else None) or {}
+        for _k, _c in sorted(_cams_in.items() if isinstance(_cams_in, dict) else [], key=lambda kv: str(kv[0]).zfill(6)):
+            _c = _c if isinstance(_c, dict) else {}
+            _s = str(_c.get("source") or "")
+            if str(_c.get("type") or "usb").lower() != "usb" or not _s.startswith("/dev/"):
+                continue
+            # by what the paths resolve to: one port under two names, or a raw /dev/videoN
+            # that is another camera's port right now, is the same port
+            _other = next((k for k, s in _seen_port if same_usb_port(s, _s)), None)
+            if _other is not None:
+                return JSONResponse(content={"error": f"Cameras {_other} and {_k} are both on USB port "
+                                                      f"{usb_port_label(_s)} — each camera needs its own port"},
+                                    status_code=400)
+            _seen_port.append((_k, _s))
+        # a RUNNING camera the upload leaves out keeps streaming its port: refuse to give
+        # that port to another camera (both would fight for the device, and the next save
+        # would put the left-out one back on it as a second camera)
+        for _k, _s in _seen_port:
+            for _rid, _rc in list((getattr(watcher, "cameras", None) or {}).items()):
+                if str(_rid) in _cams_in or getattr(_rc, "is_ip_camera", True):
+                    continue
+                if same_usb_port(getattr(_rc, "_config_bypath", None), _s):
+                    return JSONResponse(content={"error": f"USB port {usb_port_label(_s)} is running camera {_rid}'s; "
+                                                          f"the upload gives it to camera {_k} without camera {_rid}"},
+                                        status_code=400)
+
         if isinstance(config, dict) and "service_config" in config:
             full_data = config
             svc = config.get("service_config", {}) or {}
             _keep_live_shipment(svc)
             full_data["service_config"] = svc
-            if not save_data_file(full_data):
+            with explicit_port_edit():          # 4.0.466 — an upload may set camera ports (PORT-LOCK)
+                _ok = save_data_file(full_data)
+            if not _ok:
                 return JSONResponse(content={"error": "Failed to save configuration"}, status_code=500)
         else:
             svc = config
             _keep_live_shipment(svc)
-            if not save_service_config(svc):
+            with explicit_port_edit():
+                _ok = save_service_config(svc)
+            if not _ok:
                 return JSONResponse(content={"error": "Failed to save configuration"}, status_code=500)
             full_data = load_data_file()  # reload merged file so timeline_config (if any) is present
 

@@ -248,6 +248,103 @@ def notifications_log(limit: int = 50):
 
 # ---------- AI usage admin ----------
 
+@router.get("/api/notifications/items")
+def notify_items(request: Request):
+    """4.0.492 — the notifications and channels (no tokens), and what they can be built from."""
+    from services import line_metrics, notify
+    out = notify.public_config()
+    try:
+        out["watchers"] = line_metrics.targets()["watchers"]
+    except Exception:
+        out["watchers"] = []
+    return out
+
+
+@router.post("/api/notifications/items")
+def notify_items_save(payload: Dict[str, Any]):
+    """4.0.492 — {items?: [...], channels?: [...]} replaces that list. A missing / empty bot
+    token keeps the saved one (unless the address changed)."""
+    from services import notify
+    try:
+        return notify.save_config(payload)
+    except ValueError as e:
+        return JSONResponse(content={"error": str(e)}, status_code=400)
+
+
+@router.get("/api/notifications/settings")
+def notify_settings():
+    """4.0.501 — the report settings, their defaults and limits, and the time zone."""
+    from services import notify
+    return notify.public_settings()
+
+
+@router.post("/api/notifications/settings")
+def notify_settings_save(payload: Dict[str, Any]):
+    from services import notify
+    try:
+        return notify.save_settings(payload)
+    except ValueError as e:
+        return JSONResponse(content={"error": str(e)}, status_code=400)
+
+
+@router.get("/api/notifications/texts")
+def notify_texts():
+    """4.0.506 — every fixed text of the reports: its defaults and the operator's own."""
+    from services import report_text
+    return report_text.public()
+
+
+@router.post("/api/notifications/texts")
+def notify_texts_save(payload: Dict[str, Any]):
+    from services import report_text
+    try:
+        return report_text.save(payload)
+    except ValueError as e:
+        return JSONResponse(content={"error": str(e)}, status_code=400)
+
+
+@router.post("/api/notifications/language")
+def notify_language(payload: Dict[str, Any]):
+    """4.0.497 — the language selector on top of the page: the language of every message."""
+    from services import notify
+    return {"lang": notify.set_lang(payload.get("lang"))}
+
+
+@router.post("/api/notifications/items/preview")
+def notify_preview(payload: Dict[str, Any]):
+    """4.0.492 — {item, send?: bool}: the text (and number of pictures) now; send = to its channels."""
+    from services import notify
+    try:
+        ids = {c["id"] for c in notify.get_config()["channels"]}
+        if payload.get("procedure"):                          # 4.0.495 — the notification of a rule
+            pr = payload["procedure"]
+            n = notify.clean_notify(dict(pr.get("notify") or {}, on=False, channels=(pr.get("notify") or {}).get("channels") or []), "rule") or {}
+            item = dict(n, id="preview", name=str(pr.get("name") or ""), when="rule", procedures=[notify.pid_of(pr)])
+        else:
+            item = notify.clean_item(dict(payload.get("item") or {}, enabled=False), ids)
+        text, pics = notify.preview(item)
+        out = {"text": text, "pictures": len(pics)}
+        if payload.get("send") is True:
+            if not item["channels"]:
+                raise ValueError("choose at least one channel")
+            mark = "🧪 نمونه\n" if item["lang"] != "en" else "🧪 Sample\n"
+            out["sent"], out["error"] = notify.deliver(item, mark + text, pics, limit=False, force=True)
+        return out
+    except ValueError as e:
+        return JSONResponse(content={"error": str(e)}, status_code=400)
+    except Exception as e:
+        logger.warning("notification preview failed: %s", e)
+        return JSONResponse(content={"error": str(e)}, status_code=500)
+
+
+@router.post("/api/notifications/channels/test")
+def notify_channel_test(payload: Dict[str, Any]):
+    """4.0.492 — send a test line to one saved channel."""
+    from services import notify
+    ok, err = notify.deliver({"channels": [str(payload.get("id") or "")]}, "[MVE] ✓", None, limit=False, force=True)
+    return JSONResponse(content={"success": ok, "error": err or None}, status_code=200 if ok else 502)
+
+
 @router.get("/api/ai_usage/summary")
 def ai_usage_summary(window: str = "30d"):
     """Roll-up of AI usage for the billing dashboard."""

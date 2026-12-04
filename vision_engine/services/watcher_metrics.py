@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
@@ -41,7 +42,7 @@ _schema_ready = False
 # tiny DB helper (tuple cursors — MVE's pool hands back raw connections)
 # --------------------------------------------------------------------------- #
 def _exec(sql: str, params: tuple = (), fetch: Optional[str] = None):
-    global _schema_ready
+    global _schema_ready, _oee_schema_ready
     conn = get_db_connection()
     if conn is None:
         raise RuntimeError("db unavailable")
@@ -57,6 +58,7 @@ def _exec(sql: str, params: tuple = (), fetch: Optional[str] = None):
         # them again on the next call; every watcher endpoint failed until a restart
         if getattr(e, "pgcode", None) == "42P01":
             _schema_ready = False
+            _oee_schema_ready = False
         raise
     finally:
         release_db_connection(conn)
@@ -271,6 +273,10 @@ def list_watchers() -> List[Dict[str, Any]]:
         FROM watcher_registry r
         ORDER BY r.line NULLS LAST, r.last_seen DESC NULLS LAST, r.register_id
     """, fetch="all") or []
+    # 4.0.465 — this shift's counts (they start from 0 at every shift end), when shifts are set
+    cur = (shift_info().get("current") or {})
+    shift = (shift_counts(datetime.fromtimestamp(cur["start_ms"] / 1000.0, timezone.utc))
+             if cur else None)
     out = []
     for x in rows:
         age = x[10]
@@ -289,6 +295,9 @@ def list_watchers() -> List[Dict[str, Any]]:
             # 4.0.419 — "camera" = counted by MVE from detections (see camera_config)
             "kind": "camera" if x[15] is not None else "watcher",
             "camera_config": _as_dict(x[15]) if x[15] is not None else None,
+            # units (pulses × factor) since the last shift end; None = no shift times set
+            "shift_ok": (round(shift.get(x[0], (0.0, 0.0))[0] * _factor(x[12]), 2) if shift is not None else None),
+            "shift_ng": (round(shift.get(x[0], (0.0, 0.0))[1] * _factor(x[13]), 2) if shift is not None else None),
         })
     return out
 
@@ -681,6 +690,161 @@ def compute_lines(since_ms: Optional[int] = None,
 
 
 # --------------------------------------------------------------------------- #
+# shift-end times (4.0.465) — a shift's counters start from 0 at every shift end
+# --------------------------------------------------------------------------- #
+# Ported from the 4.0.408 "counter reset" design (branch wip/406-408-local, never merged,
+# lost when 4.0.417 rebuilt the stations): one list of local-clock shift-END times for the
+# site, kept in service_config["watcher_reset"] — the same key, so times saved on a 4.0.408
+# box come back. The DB and the container clock are UTC; tz_offset_minutes maps the
+# operator's clock to UTC; it is a report setting (Advanced tab), default UTC.
+# Counts per report are increments (see compute_oee), so "this shift" is a plain sum of the
+# reports since the last shift end — nothing on the devices is reset.
+_DEFAULT_TZ_OFFSET_MIN = 0              # 4.0.502 — UTC unless the operator chooses a time zone
+_OLD_DEFAULT_TZ_MIN = 210               # what a site without a saved time zone used before 4.0.502
+_tz_kept = False
+MAX_SHIFT_TIMES = 12
+_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")   # Persian / Arabic keyboards
+
+
+def _parse_hhmm(t: Any) -> Optional[str]:
+    m = re.fullmatch(r"(\d{1,2})[:.](\d{2})", str(t or "").translate(_DIGITS).strip())
+    if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+        return None
+    return "%02d:%02d" % (int(m.group(1)), int(m.group(2)))
+
+
+def _split_times(v: Any) -> List[str]:
+    if isinstance(v, str):
+        return [x for x in re.split(r"[,;،\s]+", v) if x]
+    return [str(x) for x in (v or [])]
+
+
+def _tz_offset(v: Any) -> int:
+    try:
+        off = int(float(v))
+    except Exception:
+        return _DEFAULT_TZ_OFFSET_MIN
+    return off if -720 <= off <= 840 else _DEFAULT_TZ_OFFSET_MIN
+
+
+def _keep_old_tz(svc: Dict[str, Any]) -> None:
+    """4.0.502 — the default became UTC. A site that was already set up and never saved a
+    time zone keeps the one it used, once, so its shift times and reports do not move."""
+    global _tz_kept
+    if _tz_kept:
+        return
+    _tz_kept = True
+    if (svc.get("watcher_reset") or {}).get("tz_offset_minutes") not in (None, ""):
+        return
+    if not any(svc.get(k) for k in ("watcher_reset", "notify", "notifications", "cameras", "states")):
+        return                                          # a new box: UTC
+    try:
+        import config as _cfg
+
+        def _fn(c):
+            rc = dict(c.get("watcher_reset") or {})
+            if rc.get("tz_offset_minutes") in (None, ""):
+                rc["tz_offset_minutes"] = _OLD_DEFAULT_TZ_MIN
+                c["watcher_reset"] = rc
+        _cfg.mutate_service_config(_fn)
+        logger.info("time zone: kept the one this site used before 4.0.502")
+    except Exception as e:
+        logger.warning("time zone keep failed: %s", e)
+
+
+def get_shift_config() -> Dict[str, Any]:
+    try:
+        import config as _cfg
+        svc = _cfg.load_service_config() or {}
+        if not _tz_kept:
+            _keep_old_tz(svc)
+            svc = _cfg.load_service_config() or {}
+        rc = svc.get("watcher_reset") or {}
+    except Exception:
+        rc = {}
+    times = sorted({p for p in (_parse_hhmm(t) for t in _split_times(rc.get("shift_times"))) if p})
+    return {"shift_times": times, "tz_offset_minutes": _tz_offset(rc.get("tz_offset_minutes"))}
+
+
+def set_shift_config(shift_times: Any, tz_offset_minutes: Any = None) -> Dict[str, Any]:
+    """Save the site's shift-end times ("06:00, 14:00, 22:00"; empty list = no shifts).
+    A bad entry is refused (not silently dropped) so the operator sees what was wrong."""
+    items = _split_times(shift_times)
+    bad = [t for t in items if not _parse_hhmm(t)]
+    if bad:
+        raise ValueError("not a time (use HH:MM, e.g. 06:00): " + ", ".join(bad[:3]))
+    times = sorted({_parse_hhmm(t) for t in items})
+    if len(times) > MAX_SHIFT_TIMES:
+        raise ValueError(f"at most {MAX_SHIFT_TIMES} shift-end times")
+    off = None
+    if tz_offset_minutes not in (None, ""):
+        try:
+            off = int(float(tz_offset_minutes))
+        except Exception:
+            off = None
+        if off is None or not -720 <= off <= 840:
+            raise ValueError("tz_offset_minutes must be between -720 and 840")
+    import config as _cfg
+
+    def _fn(svc):
+        rc = dict(svc.get("watcher_reset") or {})
+        rc["shift_times"] = times
+        rc["tz_offset_minutes"] = off if off is not None else _tz_offset(rc.get("tz_offset_minutes"))
+        svc["watcher_reset"] = rc
+    _cfg.mutate_service_config(_fn)
+    return shift_info()
+
+
+def shift_info(now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The configured times + the current and the previous shift as [start, end) windows
+    (epoch ms, and a local "HH:MM–HH:MM" label). No times set → current/previous = None."""
+    cfg = get_shift_config()
+    out = dict(cfg, current=None, previous=None)
+    if not cfg["shift_times"]:
+        return out
+    off = timedelta(minutes=cfg["tz_offset_minutes"])
+    now = now or datetime.now(timezone.utc)
+    local_today = (now + off).date()
+    bounds = []
+    for d in (-2, -1, 0, 1):
+        day = local_today + timedelta(days=d)
+        for t in cfg["shift_times"]:
+            hh, mm = map(int, t.split(":"))
+            bounds.append(datetime(day.year, day.month, day.day, hh, mm, tzinfo=timezone.utc) - off)
+    bounds.sort()
+    past = [b for b in bounds if b <= now]
+    nxt = next(b for b in bounds if b > now)
+
+    def _w(a: datetime, b: datetime) -> Dict[str, Any]:
+        return {"start_ms": int(a.timestamp() * 1000), "end_ms": int(b.timestamp() * 1000),
+                "label": (a + off).strftime("%H:%M") + "–" + (b + off).strftime("%H:%M")}
+    out["current"] = _w(past[-1], nxt)
+    out["previous"] = _w(past[-2], past[-1])
+    return out
+
+
+def minute_totals(register_id: str, since_ms: Optional[int] = None) -> Dict[str, Any]:
+    """4.0.489 — OK units per clock minute as [epoch ms, units] (positive reports only, as
+    compute_oee). Small enough for a slow link, and a running total from any whole minute
+    (a shift start) is exact: the accumulated chart uses it instead of every record."""
+    _ensure_schema()
+    reg = str(register_id or "").strip()
+    okf, _ = _factors(reg)
+    rows = _exec("SELECT floor(extract(epoch FROM ts) / 60)::bigint AS m, SUM(quantity) FROM watcher_metrics "
+                 "WHERE register_id=%s AND ts >= to_timestamp(%s/1000.0) AND quantity > 0 GROUP BY m ORDER BY m",
+                 (reg, int(since_ms or 0)), fetch="all") or []
+    return {"register_id": reg, "points": [[int(m) * 60000, round(float(q) * okf, 2)] for m, q in rows]}
+
+
+def shift_counts(since: datetime) -> Dict[str, tuple]:
+    """Raw OK / NG pulses per station since `since` (positive reports only, as compute_oee)."""
+    rows = _exec("SELECT register_id, SUM(CASE WHEN quantity > 0 THEN quantity ELSE 0 END), "
+                 "SUM(CASE WHEN defect_quantity > 0 THEN defect_quantity ELSE 0 END) "
+                 "FROM watcher_metrics WHERE ts >= %s GROUP BY register_id", (since,), fetch="all") or []
+    return {r: (float(q or 0), float(d or 0)) for r, q, d in rows}
+
+
+# --------------------------------------------------------------------------- #
 # camera stations (4.0.419)
 # --------------------------------------------------------------------------- #
 # A camera station is a station whose OK / NG come from MVE's own detections: OK =
@@ -849,3 +1013,246 @@ def start_camera_counter() -> None:
 
     threading.Thread(target=_loop, name="camera-station-counter", daemon=True).start()
     logger.info("camera-station counter started (every %ss)", CAMERA_COUNT_INTERVAL_SEC)
+
+
+# --------------------------------------------------------------------------- #
+# OEE history per shift (4.0.488)
+# --------------------------------------------------------------------------- #
+# Every OEE_SAMPLE_S the OEE so far in the running shift (start of shift → now) is stored for
+# every line and station; once a shift has ended, its whole-shift value is stored as `final`.
+# Nothing is stored while no shift times are set. Old shifts are NOT back-filled: names and
+# lines belong to the moment they were recorded (a watcher may have been moved since).
+OEE_SAMPLE_S = 300
+OEE_FINAL_DELAY_S = 240            # late reports still land in the shift that just ended
+OEE_SAMPLE_KEEP_DAYS = 90          # samples only; the final values are kept
+_oee_lock = threading.Lock()
+_oee_schema_ready = False
+
+
+def _ensure_oee_schema() -> None:
+    global _oee_schema_ready
+    if _oee_schema_ready:
+        return
+    _exec("""
+        CREATE TABLE IF NOT EXISTS watcher_oee_history (
+            kind         TEXT NOT NULL,
+            id           TEXT NOT NULL,
+            shift_start  TIMESTAMPTZ NOT NULL,
+            shift_end    TIMESTAMPTZ NOT NULL,
+            ts           TIMESTAMPTZ NOT NULL,
+            final        BOOLEAN NOT NULL DEFAULT FALSE,
+            name         TEXT,
+            ok           DOUBLE PRECISION,
+            ng           DOUBLE PRECISION,
+            availability DOUBLE PRECISION,
+            performance  DOUBLE PRECISION,
+            quality      DOUBLE PRECISION,
+            oee          DOUBLE PRECISION,
+            missing      JSONB,
+            PRIMARY KEY (kind, id, shift_start, ts, final)
+        );""")
+    _exec("CREATE INDEX IF NOT EXISTS ix_watcher_oee_history_ts ON watcher_oee_history(ts);")
+    _oee_schema_ready = True
+
+
+def _store_oee(start: datetime, end: datetime, ts: datetime, final: bool) -> int:
+    """Store the OEE of every line and station from `start` until `end` (final) / `ts`."""
+    until = end if final else ts
+    # the window is [start, until): compute_oee's upper bound is inclusive
+    d = compute_lines(int(start.timestamp() * 1000), int(until.timestamp() * 1000) - 1)
+    rows = []
+    for ln in d["lines"]:
+        sts = [s for s in ln["stations"] if s.get("samples")]
+        if not sts:
+            continue                                   # no report in this shift
+        rows.append(("line", ln["terminal"], ln["name"], ln["output"], ln["ng"],
+                     ln["availability"], ln["performance"], ln["quality"], ln["oee"], ln["missing"]))
+        for s in sts:
+            rows.append(("station", s["register_id"], s["name"], s["ok"], s["ng"],
+                         s["availability"], s["performance"], s["quality"], s["oee"], None))
+    for kind, rid, nm, ok, ng, a, p, q, o, miss in rows:
+        _exec("INSERT INTO watcher_oee_history (kind, id, shift_start, shift_end, ts, final, name, ok, ng, "
+              "availability, performance, quality, oee, missing) "
+              "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+              "ON CONFLICT (kind, id, shift_start, ts, final) DO UPDATE SET shift_end=EXCLUDED.shift_end, "
+              "name=EXCLUDED.name, ok=EXCLUDED.ok, ng=EXCLUDED.ng, availability=EXCLUDED.availability, "
+              "performance=EXCLUDED.performance, quality=EXCLUDED.quality, oee=EXCLUDED.oee, missing=EXCLUDED.missing",
+              (kind, rid, start, end, ts, final, nm, ok, ng, a, p, q, o,
+               json.dumps(miss) if miss is not None else None))
+    return len(rows)
+
+
+def record_oee(now: Optional[datetime] = None) -> Dict[str, int]:
+    """One pass: close every recorded shift that has ended, then sample the running one."""
+    with _oee_lock:
+        _ensure_schema()
+        _ensure_oee_schema()
+        now = now or datetime.now(timezone.utc)
+        out = {"final": 0, "sample": 0}
+        ended = _exec("SELECT DISTINCT shift_start, shift_end FROM watcher_oee_history h WHERE NOT final "
+                      "AND shift_end <= %s AND NOT EXISTS (SELECT 1 FROM watcher_oee_history f WHERE f.final "
+                      "AND f.shift_start = h.shift_start AND f.shift_end = h.shift_end) ORDER BY 1 LIMIT 10",
+                      (now - timedelta(seconds=OEE_FINAL_DELAY_S),), fetch="all") or []
+        for st, en in ended:
+            out["final"] += _store_oee(st, en, en, True)
+        cur = shift_info(now).get("current")
+        if cur:
+            ts = datetime.fromtimestamp(int(now.timestamp()) // OEE_SAMPLE_S * OEE_SAMPLE_S, timezone.utc)
+            st = datetime.fromtimestamp(cur["start_ms"] / 1000.0, timezone.utc)
+            if ts > st:
+                out["sample"] = _store_oee(st, datetime.fromtimestamp(cur["end_ms"] / 1000.0, timezone.utc), ts, False)
+        _exec("DELETE FROM watcher_oee_history WHERE NOT final AND ts < %s",
+              (now - timedelta(days=OEE_SAMPLE_KEEP_DAYS),))
+        return out
+
+
+def oee_history(since_ms: Optional[int] = None, until_ms: Optional[int] = None,
+                kind: Optional[str] = None, final: Optional[bool] = None) -> Dict[str, Any]:
+    """Stored OEE: samples through each shift (final=False) and whole-shift values (final=True)."""
+    _ensure_oee_schema()
+    conds, params = ["TRUE"], []
+    if since_ms:
+        conds.append("ts >= to_timestamp(%s/1000.0)"); params.append(int(since_ms))
+    if until_ms:
+        conds.append("ts <= to_timestamp(%s/1000.0)"); params.append(int(until_ms))
+    if kind:
+        conds.append("kind=%s"); params.append(kind)
+    if final is not None:
+        conds.append("final=%s"); params.append(bool(final))
+    rows = _exec("SELECT kind, id, name, shift_start, shift_end, ts, final, ok, ng, availability, performance, "
+                 f"quality, oee, missing FROM watcher_oee_history WHERE {' AND '.join(conds)} "
+                 "ORDER BY ts DESC, kind, id LIMIT 50000", tuple(params), fetch="all") or []
+    ms = lambda t: int(t.timestamp() * 1000)
+    return {"rows": [{"kind": r[0], "id": r[1], "name": r[2], "shift_start_ms": ms(r[3]), "shift_end_ms": ms(r[4]),
+                      "ts_ms": ms(r[5]), "final": r[6], "ok": r[7], "ng": r[8], "availability": r[9],
+                      "performance": r[10], "quality": r[11], "oee": r[12],
+                      "missing": r[13] if isinstance(r[13], list) else []} for r in reversed(rows)]}
+
+
+def start_oee_history(app=None) -> None:
+    """Background thread: one record_oee() pass every OEE_SAMPLE_S."""
+    def _loop():
+        time.sleep(60)
+        warned = 0.0
+        while True:
+            try:
+                record_oee()
+            except Exception as e:
+                if time.time() - warned > 3600:
+                    warned = time.time()
+                    logger.warning("OEE history pass failed: %s", e)
+            time.sleep(OEE_SAMPLE_S)
+    threading.Thread(target=_loop, name="watcher-oee-history", daemon=True).start()
+    if app is not None:                                # 4.0.492
+        from services import line_metrics, notify
+        line_metrics.start(app)
+        notify.start(app)
+
+
+# --------------------------------------------------------------------------- #
+# shift-end report to Telegram / Bale (4.0.490)
+# --------------------------------------------------------------------------- #
+
+
+def _jalali(y: int, m: int, d: int) -> str:
+    g = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    y2 = y + 1 if m > 2 else y
+    days = 355666 + 365 * y + (y2 + 3) // 4 - (y2 + 99) // 100 + (y2 + 399) // 400 + d + g[m - 1]
+    jy = -1595 + 33 * (days // 12053)
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    jm, jd = (1 + days // 31, 1 + days % 31) if days < 186 else (7 + (days - 186) // 30, 1 + (days - 186) % 30)
+    return f"{jy:04d}/{jm:02d}/{jd:02d}"
+
+
+def build_shift_report(start: datetime, end: datetime, lang: str = "fa") -> str:
+    """The text of one finished shift, from its stored whole-shift values."""
+    _ensure_oee_schema()
+    from services.report_text import tx
+    fa = lang != "en"
+    T = lambda a, b: a if fa else b
+    off = timedelta(minutes=get_shift_config()["tz_offset_minutes"])
+    a, b = start.astimezone(timezone.utc) + off, end.astimezone(timezone.utc) + off
+    q = ("SELECT id, name, ok, ng, availability, performance, quality, oee, missing FROM watcher_oee_history "
+         "WHERE final AND kind='line' AND shift_start=%s AND shift_end=%s ORDER BY name")
+    rows = _exec(q, (start, end), fetch="all") or []
+    before = {r[0]: float(r[2] or 0) for r in (_exec(q, (start - (end - start), start), fetch="all") or [])}
+    pct = lambda v: "—" if v is None else f"{v * 100:.1f}%"
+    day = _jalali(a.year, a.month, a.day) if fa else f"{a:%Y-%m-%d}"
+    out = [tx("title_shift", fa), tx("date_line", fa, day=day, **{"from": f"{a:%H:%M}", "to": f"{b:%H:%M}"}), ""]
+    for rid, nm, ok, ng, av, pf, ql, oee, miss in rows:
+        ok, ng = float(ok or 0), float(ng or 0)
+        out.append(tx("watcher", fa, name=f"\u200e{nm}\u200e"))
+        out.append(tx("sh_good", fa, good=f"{ok:,.0f}"))
+        out.append(tx("sh_bad", fa, bad=f"{ng:,.0f}", percent=f"{ng / (ok + ng) * 100:.1f}%" if ok + ng > 0 else "—"))
+        out.append(tx("sh_quality", fa, quality=pct(ql)))
+        if before.get(rid):
+            ch = (ok - before[rid]) / before[rid] * 100
+            out.append(tx("against_shift", fa, change=f"{'▲' if ch >= 0 else '▼'} {abs(ch):.0f}%"))
+        # an OEE with no target speed or stop time is only the quality: say so instead
+        m = miss if isinstance(miss, list) else []
+        lack = [tx(t, fa) for k, t in (("ideal_rate", "sh_target_speed"), ("downtime_percent", "sh_stop_time")) if k in m]
+        out.append(tx("sh_oee", fa, oee=pct(oee)) if not lack else
+                   tx("sh_oee_missing", fa, missing=T(" و ", " and ").join(lack)))
+        out.append("")
+    if not rows:
+        out += [tx("sh_empty", fa), ""]
+    try:
+        from services import shift_report as sr
+        cams = sr.camera_averages(start, end)
+        if cams:
+            tf = sum(c["frames"] for c in cams)
+            out.append(tx("sh_cam_avg", fa, avg=f"{sum(c['avg'] * c['frames'] for c in cams) / max(1, tf):.1f}"))
+        out.append("")
+    except Exception as e:
+        logger.warning("shift report: camera part skipped: %s", e)
+    try:
+        from services import notify as nt
+        rc = nt.rule_counts(start, end)
+        if rc:
+            out.append(tx("events", fa))
+            out += nt.rule_lines(rc, fa) + [""]
+    except Exception as e:
+        logger.warning("shift report: rules skipped: %s", e)
+    try:
+        from services import line_reports as lr
+        sl = [(x[0], nm, x) for reg, nm in lr.watchers() for x in lr.stops(reg, start, end)]
+        if sl:
+            from services.notify import settings
+            sm, top = lr.stop_min(), settings()["max_list"]
+            out.append(tx("stops_head", fa, stop_min=sm))
+            for _t, nm, (f, t, zero) in sorted(sl, key=lambda q: q[0])[:top]:
+                out.append(tx("stop_line", fa, name=lr.ltr(nm), minutes=f"{(t - f).total_seconds() / 60:.0f}",
+                              **{"from": f"{f.astimezone(timezone.utc) + off:%H:%M}", "to": f"{t.astimezone(timezone.utc) + off:%H:%M}"})
+                           + ("" if zero else tx("stop_no_data", fa)))
+            out.append("")
+    except Exception as e:
+        logger.warning("shift report: stops skipped: %s", e)
+    seen = {r[0] for r in (_exec("SELECT DISTINCT id FROM watcher_oee_history WHERE final AND kind='station' "
+                                 "AND shift_start=%s AND shift_end=%s", (start, end), fetch="all") or [])}
+    silent = [r[1] or r[0] for r in (_exec("SELECT register_id, name FROM watcher_registry WHERE assigned "
+                                           "ORDER BY name", fetch="all") or []) if r[0] not in seen]
+    if silent:
+        out.append(tx("sh_silent", fa, names=T("، ", ", ").join(silent)))
+    return "\n".join(out).strip()
+
+
+def shift_table(start: datetime, end: datetime) -> Optional[bytes]:
+    """OEE per line and the average detections per camera, as one picture."""
+    from services import shift_report as sr
+    off = timedelta(minutes=get_shift_config()["tz_offset_minutes"])
+    pct = lambda v: "-" if v is None else f"{v * 100:.1f}%"
+    rows = _exec("SELECT name, ok, ng, availability, performance, quality, oee, missing FROM watcher_oee_history "
+                 "WHERE final AND kind='line' AND shift_start=%s AND shift_end=%s ORDER BY name", (start, end), fetch="all") or []
+    lines = []
+    for nm, ok, ng, a, p, q, o, miss in rows:
+        m = miss if isinstance(miss, list) else []
+        lines.append({"name": nm, "ok": float(ok or 0), "ng": float(ng or 0),
+                      "a": "-" if "downtime_percent" in m else pct(a), "p": "-" if "ideal_rate" in m else pct(p),
+                      "q": pct(q), "oee": "-" if ("downtime_percent" in m or "ideal_rate" in m) else pct(o)})
+    a, b = start.astimezone(timezone.utc) + off, end.astimezone(timezone.utc) + off
+    return sr.table_png(f"OEE  {a:%Y-%m-%d}  {a:%H:%M} - {b:%H:%M}", lines, sr.camera_averages(start, end)) or None

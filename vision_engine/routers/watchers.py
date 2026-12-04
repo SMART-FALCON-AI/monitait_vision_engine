@@ -12,6 +12,7 @@ and acked (so image-mode devices don't retry-storm) but the image is discarded.
 Registered in main.py BEFORE commands_router (the catch-all).
 """
 import logging
+import time as _time
 
 from fastapi import APIRouter, Request
 from fastapi import Depends as Depends
@@ -69,10 +70,33 @@ def image_update_watcher(request: Request):
 def watchers():
     """List machines that have reported, with last-seen + latest counts."""
     try:
-        return {"watchers": wm.list_watchers()}
+        return {"watchers": wm.list_watchers(), "shift": wm.shift_info()}
     except Exception as e:
         logger.warning("list watchers failed: %s", e)
         return {"watchers": [], "error": str(e)}
+
+
+@router.get("/api/watchers/shifts")
+def watcher_shifts():
+    """4.0.465 — the site's shift-end times + the current and previous shift windows."""
+    try:
+        return wm.shift_info()
+    except Exception as e:
+        logger.warning("shift info failed: %s", e)
+        return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@router.post("/api/watchers/shifts")
+def watcher_shifts_save(request: Request, _mve_body=Depends(_json_body_dep)):
+    """4.0.465 — save the shift-end times (list or "06:00, 14:00, 22:00"; empty = none)
+    and the local clock's UTC offset in minutes (the browser sends its own)."""
+    try:
+        b = _req_body(_mve_body)
+        return wm.set_shift_config(b.get("shift_times"), b.get("tz_offset_minutes"))
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"error": str(e)}, status_code=500)
 
 
 @router.get("/api/watchers/metrics")
@@ -131,6 +155,29 @@ def watcher_delete(request: Request, _mve_body=Depends(_json_body_dep)):
         return JSONResponse({"error": str(e)}, status_code=400)
     except Exception as e:
         return JSONResponse({"error": str(e)}, status_code=500)
+
+
+@router.get("/api/watchers/minute_totals")
+def watcher_minute_totals(register_id: str, since_ms: int = 0):
+    """4.0.489 — OK units per minute (the accumulated chart); at most 4 days."""
+    try:
+        floor_ms = int((_time.time() - 4 * 86400) * 1000)
+        return wm.minute_totals(register_id, max(int(since_ms or 0), floor_ms))
+    except Exception as e:
+        logger.warning("minute totals failed: %s", e)
+        return JSONResponse({"error": str(e), "points": []}, status_code=500)
+
+
+@router.get("/api/watchers/oee_history")
+def watcher_oee_history(since_ms: int = 0, until_ms: int = 0, kind: str = "", final: str = ""):
+    """4.0.488 — stored OEE per shift: samples through the shift and whole-shift values.
+    kind = line | station, final = 1 (finished shifts) | 0 (samples); empty = both."""
+    try:
+        fin = None if final == "" else final.strip().lower() in ("1", "true", "yes")
+        return wm.oee_history(since_ms or None, until_ms or None, kind or None, fin)
+    except Exception as e:
+        logger.warning("oee history failed: %s", e)
+        return JSONResponse({"error": str(e), "rows": []}, status_code=500)
 
 
 @router.get("/api/watchers/oee")

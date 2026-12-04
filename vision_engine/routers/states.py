@@ -105,8 +105,6 @@ def delete_state(request: Request, state_name: str):
     if sm is None:
         return JSONResponse(content={"error": "State manager not initialized"}, status_code=503)
 
-    if state_name == "default":
-        return JSONResponse(content={"error": "Cannot delete default state"}, status_code=400)
     # 4.0.438 — not the ACTIVE state: the capture loop kept running the deleted object, the
     # deleted name was persisted as current, and on restart MVE fell back to "default".
     if getattr(getattr(sm, "current_state", None), "name", None) == state_name:

@@ -50,6 +50,11 @@ _PROTECTED: List[Tuple[str, str]] = [
     ("/api/billing/service-requests", "operator"),
     ("/api/billing/", "admin"),            # 4.0.445 — subscribe, mark an invoice paid
                                            # (manual confirm), API keys, LIVE retention prune
+    ("/api/notifications/items", "engineer"),     # 4.0.492
+    ("/api/notifications/channels", "engineer"),
+    ("/api/notifications/language", "engineer"),   # 4.0.497
+    ("/api/notifications/settings", "engineer"),   # 4.0.501
+    ("/api/notifications/texts", "engineer"),      # 4.0.506
     ("/api/notifications/config", "engineer"),  # 4.0.445 — bot host + token (same reason)
     ("/api/ai_trainer/config", "engineer"),
     # 4.0.457 — AI provider keys / base URL and the DB connection profiles (the assistant's

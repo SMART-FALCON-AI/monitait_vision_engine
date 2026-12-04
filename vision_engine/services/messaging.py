@@ -117,6 +117,29 @@ def send_document(
     }
 
 
+def send_photo(*, token: str, chat_id: str, photo: bytes, filename: str = "photo.jpg",
+               caption: Optional[str] = None, base_url: Optional[str] = None,
+               timeout: int = 60) -> Tuple[bool, Dict[str, Any]]:
+    """4.0.490 — send one picture."""
+    if not token or not chat_id:
+        return False, {"error": "token and chat_id are required"}
+    data = {"chat_id": str(chat_id)}
+    if caption:
+        data["caption"] = caption[:1000]
+    mime = "image/png" if filename.endswith(".png") else "image/jpeg"
+    try:
+        r = requests.post(_base(token, base_url) + "sendPhoto", data=data,
+                          files={"photo": (filename, photo, mime)}, timeout=timeout)
+        body = r.json()
+    except requests.RequestException as e:
+        return False, {"error": f"network error: {_scrub(e, token)}"}
+    except Exception:
+        return False, {"error": "unreadable answer"}
+    if r.status_code == 200 and isinstance(body, dict) and body.get("ok") is True:
+        return True, {"message_id": (body.get("result") or {}).get("message_id")}
+    return False, {"error": (body.get("description") if isinstance(body, dict) else None) or f"HTTP {r.status_code}"}
+
+
 def send_text(
     *,
     token: str,

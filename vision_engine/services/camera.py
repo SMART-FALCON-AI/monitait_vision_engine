@@ -1,5 +1,6 @@
 import cv2
 import os
+import re
 import time
 import logging
 import threading
@@ -183,6 +184,54 @@ _CONFIG_BYPATH_FOR_SOURCE: Dict[str, str] = {}
 # cameras quietly lost their settings (hashtgerd 2026-09-01: keys 3,4,6,7,8,9 → cams
 # 1,2,5 reset to gain 100). Keyed: resolved node → persisted config ID (str).
 _PERSISTED_CFG_ID_FOR_SOURCE: Dict[str, str] = {}
+
+# 4.0.466 — saved USB cameras that were NOT opened at boot, and why (config ID → reason):
+# their USB port is empty, or another camera is saved on the same port. Shown on the
+# camera's card so a camera never just disappears from the list.
+_CAMERA_PORT_PROBLEMS: Dict[str, str] = {}
+
+
+def usb_port_label(source) -> str:
+    """`/dev/v4l/by-path/pci-0000:00:14.0-usb-0:4.4:1.0-video-index0` → `usb-0:4.4`
+    (newer udev also names it `…-usbv2-0:4.4:…` → `usbv2-0:4.4`)."""
+    m = re.search(r"(usb(?:v\d+)?-\d+:[\d.]+)", str(source or ""))
+    return m.group(1) if m else str(source or "")
+
+
+def usb_port_key(source) -> str:
+    """One spelling per port (aliases compare equal even while the port is empty)."""
+    return re.sub(r"-usbv\d+-", "-usb-", str(source or ""))
+
+
+def same_usb_port(a, b) -> bool:
+    """4.0.466 — do two USB sources name the same device? Compared by what they resolve
+    to, so one port under two by-path names (usb-0:7 / usbv2-0:7), or a stale raw
+    /dev/videoN that is a saved port's node right now, count as the same."""
+    a, b = str(a or ""), str(b or "")
+    if not a or not b:
+        return False
+    if a == b or usb_port_key(a) == usb_port_key(b):
+        return True
+    if not (a.startswith("/dev/") and b.startswith("/dev/")):
+        return False
+    try:
+        ra, rb = os.path.realpath(a), os.path.realpath(b)
+        return ra == rb and ra.startswith("/dev/video") and os.path.exists(ra)
+    except Exception:
+        return False
+
+
+def camera_port_problems() -> Dict[str, str]:
+    """Copy of the boot-time port problems (config ID → reason)."""
+    return dict(_CAMERA_PORT_PROBLEMS)
+
+
+def set_camera_port_problem(cam_id, reason=None):
+    """Set (or clear, reason=None) a camera's port problem after an operator port edit."""
+    if reason:
+        _CAMERA_PORT_PROBLEMS[str(cam_id)] = reason
+    else:
+        _CAMERA_PORT_PROBLEMS.pop(str(cam_id), None)
 
 
 def mask_url_password(source) -> str:
@@ -519,6 +568,10 @@ def normalize_camera_sources_to_by_path(svc: Dict[str, Any]) -> Dict[str, tuple]
     cams = svc.get("cameras") if isinstance(svc, dict) else None
     if not isinstance(cams, dict):
         return changes
+    # 4.0.466 — the ports other cameras are saved on: a stale raw node whose number now
+    # belongs to one of them must not be "upgraded" onto that camera's port
+    _saved_ports = {str(k): str((c or {}).get("source") or "") for k, c in cams.items()
+                    if isinstance(c, dict) and str(c.get("source") or "").startswith("/dev/v4l/by-path/")}
     for cam_id, cfg in cams.items():
         if not isinstance(cfg, dict):
             continue
@@ -543,7 +596,13 @@ def normalize_camera_sources_to_by_path(svc: Dict[str, Any]) -> Dict[str, tuple]
                 f"symlink resolving to it — likely disconnected. Leaving config unchanged."
             )
             continue
+        _holder = next((k for k, p in _saved_ports.items() if k != str(cam_id) and same_usb_port(p, bp)), None)
+        if _holder is not None:
+            logger.error(f"[CAM-NORMALIZE] cam {cam_id}: source={src} is camera {_holder}'s USB port "
+                         f"{usb_port_label(bp)} right now - NOT rewritten (pick its own port on the Cameras tab)")
+            continue
         cfg["source"] = bp
+        _saved_ports[str(cam_id)] = bp
         changes[str(cam_id)] = (src, bp)
     return changes
 
@@ -565,56 +624,121 @@ def _load_persisted_usb_sources_ordered() -> List[str]:
         from config import load_service_config
         svc = load_service_config() or {}
         cams = svc.get("cameras") or {}
+        _CAMERA_PORT_PROBLEMS.clear()
         if not cams:
             return []
         try:
             ordered_ids = sorted(cams.keys(), key=lambda k: int(k))
         except (ValueError, TypeError):
             ordered_ids = sorted(cams.keys())
+        # 4.0.466 — saved PORTS claim their devices first; a stale raw /dev/videoN entry
+        # (pre-4.0.143 config, upload) only gets a device no saved port owns. Otherwise a
+        # lower-numbered raw entry whose number now belongs to another camera's port took
+        # that camera's place, and its first save made the theft permanent.
+        ordered_ids = sorted(ordered_ids, key=lambda k: not str(
+            (cams.get(k) or {}).get("source") or "").startswith("/dev/v4l/by-path/"))
         result = []
         _PERSISTED_CFG_ID_FOR_SOURCE.clear()   # 4.0.380 CAM-ID-STABLE — rebuild, never merge
+        # 4.0.466 — ONE camera per USB port. Two saved cameras on the same port made the
+        # second fail to open, and (with positional numbers) every camera after it took the
+        # next one's number (kiancord 2026-11-04: cameras 3 and 4 both saved on usb-0:4.4 —
+        # the real camera 4 on usb-0:7 sat unused for 31 h). Now:
+        #   * two saved PORTS on one device: one entry is certainly wrong and nothing can
+        #     tell which, so NEITHER opens (opening one filed one camera's images,
+        #     detections and ejections under the other's number); every card says so.
+        #   * a legacy raw /dev/videoN entry never takes a device a saved port owns.
+        # 4.0.466 — ONE shared wait for late-enumerating cameras (it was 20 s PER missing
+        # camera, before the web server starts: 4 unplugged cameras = ~85 s down at every
+        # start). A camera still missing after it waits on its own port and opens by itself.
+        try:
+            _wait_total = float(os.environ.get("MVE_CAMERA_BYPATH_WAIT_SEC", "20") or 20)
+        except Exception:
+            _wait_total = 20.0
+        _wait_until = time.monotonic() + max(0.0, _wait_total)
+        _claims = {}      # device/port key → (camera id, boot-list element, is a saved port)
+        _contested = {}   # device/port key → camera ids saved on it
+
+        def _flag(ids, label):
+            for i in ids:
+                _CAMERA_PORT_PROBLEMS[i] = (
+                    f"Cameras {', '.join(ids)} are all saved on USB port {label} - one of them is wrong, "
+                    f"so none of them is opened. Give each camera its own port on the Cameras tab.")
+            logger.error(f"[CAM-DUP] cameras {', '.join(ids)} are all saved on USB port {label} - none opened")
+
+        def _claim(key, cid, elem, is_port, label):
+            """True = this camera owns the device/port; False = not opened (reason set)."""
+            cid = str(cid)
+            if key in _contested:
+                if is_port:
+                    _contested[key].append(cid)
+                    _flag(_contested[key], label)
+                else:
+                    _CAMERA_PORT_PROBLEMS[cid] = (f"Saved on a device that is USB port {label}, which other "
+                                                  f"cameras are saved on. Pick its own USB port on the Cameras tab.")
+                return False
+            if key not in _claims:
+                _claims[key] = (cid, elem, is_port)
+                return True
+            owner, owner_elem, owner_is_port = _claims[key]
+            if owner_is_port and not is_port:
+                logger.error(f"[CAM-DUP] camera {cid}'s saved device is camera {owner}'s USB port {label} "
+                             f"right now - camera {cid} is NOT opened")
+                _CAMERA_PORT_PROBLEMS[cid] = (f"Its saved device is camera {owner}'s USB port {label} now. "
+                                              f"Pick this camera's own port on the Cameras tab.")
+                return False
+            del _claims[key]                                  # both saved ports (or both raw): neither
+            if owner_elem in result:
+                result.remove(owner_elem)
+            _PERSISTED_CFG_ID_FOR_SOURCE.pop(owner_elem, None)
+            _CONFIG_BYPATH_FOR_SOURCE.pop(owner_elem, None)
+            _CAMERA_PORT_PROBLEMS.pop(owner, None)
+            _contested[key] = [owner, cid]
+            _flag(_contested[key], label)
+            return False
+
         for cid in ordered_ids:
             c = cams.get(cid) or {}
             ct = str(c.get("type") or "usb").lower()
             if ct != "usb":
                 continue  # skip IP and pro (basler) — those are opened by other paths
+            if not c.get("enabled", True):
+                continue  # 4.0.466 — a disabled camera never claims its port (boot skips it too)
             src = c.get("source")
             if not isinstance(src, str) or not src:
                 continue
             if src.startswith("/dev/v4l/by-path/"):
                 # 4.0.344 — a USB camera can enumerate LATE at boot (a slow hub, or a camera that
                 # powers up after the app starts), so its /dev/v4l/by-path symlink isn't there yet.
-                # The old code skipped it immediately → the camera stayed dead until a manual restart
-                # (operator: "camera6 fails on each boot"). WAIT with backoff for the node to appear
-                # before giving up. Only a MISSING camera pays this cost; a present one falls straight
-                # through. Tunable via MVE_CAMERA_BYPATH_WAIT_SEC (default 20s; 0 disables the wait).
+                # WAIT with backoff for the node to appear — up to MVE_CAMERA_BYPATH_WAIT_SEC (default
+                # 20 s; 0 disables) IN TOTAL for all missing cameras (4.0.466).
                 if not os.path.exists(src):
-                    try:
-                        _wait_s = float(os.environ.get("MVE_CAMERA_BYPATH_WAIT_SEC", "20") or 20)
-                    except Exception:
-                        _wait_s = 20.0
+                    _wait_s = _wait_until - time.monotonic()
                     if _wait_s > 0:
                         logger.warning(f"persisted USB cam {cid}: by-path missing, waiting up to "
                                        f"{_wait_s:.0f}s for late USB enumeration: {src}")
-                        _deadline = time.monotonic() + _wait_s
+                        _deadline = _wait_until
                         _delay = 0.5
                         while time.monotonic() < _deadline and not os.path.exists(src):
                             time.sleep(_delay)
                             _delay = min(_delay * 1.5, 3.0)   # backoff, capped at 3s
                     if not os.path.exists(src):
-                        logger.warning(f"persisted USB cam {cid}: by-path still missing after wait, skip: {src}")
+                        # 4.0.466 — the camera still runs under its number, WAITING on its own
+                        # port: it opens by itself the moment a camera answers there (it used
+                        # to be skipped until the next restart). Never on any other device.
+                        if not _claim(usb_port_key(src), cid, src, True, usb_port_label(src)):
+                            continue
+                        logger.warning(f"persisted USB cam {cid}: USB port {usb_port_label(src)} empty - "
+                                       f"waiting for its camera on that port")
+                        _CAMERA_PORT_PROBLEMS[str(cid)] = (
+                            f"No camera answers on its USB port {usb_port_label(src)}. Check the cable; "
+                            f"it opens by itself when its camera answers on that port.")
+                        _PERSISTED_CFG_ID_FOR_SOURCE[src] = str(cid)
+                        result.append(src)   # the buffer is bound to this by-path (see CameraBuffer)
                         continue
                     logger.info(f"persisted USB cam {cid}: by-path appeared after wait: {src}")
-                # v4.0.143 — resolve the by-path symlink to its current
-                # /dev/videoN target so downstream code (CameraBuffer init,
-                # _register_v4l_binding, self-heal fuzzy scan's bound-set)
-                # sees a normal /dev/video* path and its existing invariants
-                # hold. The physical camera identity is preserved because
-                # the by-path always points at the same USB bus:port — its
-                # target is whatever kernel-node number that port has right
-                # now. On the next save, the memo (populated during
-                # __init__'s _remember_by_path) converts the /dev/videoN
-                # back to a by-path so persistence stays stable.
+                # v4.0.143 — resolve the by-path symlink to its current /dev/videoN target so
+                # downstream code sees a normal /dev/video* path. The identity is the port: the
+                # CameraBuffer is bound to `src` (_CONFIG_BYPATH_FOR_SOURCE below) and follows it.
                 try:
                     resolved = os.path.realpath(src)
                 except Exception:
@@ -622,19 +746,21 @@ def _load_persisted_usb_sources_ordered() -> List[str]:
                 if not resolved or not resolved.startswith("/dev/video") or not os.path.exists(resolved):
                     logger.warning(f"persisted USB cam {cid}: by-path resolves to bad target ({resolved}), skip")
                     continue
+                if not _claim(resolved, cid, resolved, True, usb_port_label(src)):
+                    continue
                 logger.info(f"persisted USB cam {cid}: by-path {src} -> {resolved}")
-                # 4.0.367 — remember the AUTHORITATIVE config by-path for this
-                # boot-resolved node so the CameraBuffer can re-resolve it directly
-                # on every reconnect (independent of the frame-gated memo).
+                # 4.0.367 — the AUTHORITATIVE config by-path for this boot-resolved node: the
+                # CameraBuffer is bound to it (consumed once, see CameraBuffer.__init__).
                 _CONFIG_BYPATH_FOR_SOURCE[resolved] = src
-                # 4.0.380 CAM-ID-STABLE — carry the persisted ID through so the
-                # watcher can pair this source with ITS OWN saved settings
-                # instead of the settings at its list position.
+                # 4.0.380 CAM-ID-STABLE — carry the persisted ID through (its own settings)
                 _PERSISTED_CFG_ID_FOR_SOURCE[resolved] = str(cid)
                 result.append(resolved)
             elif src.startswith("/dev/video"):
                 if not os.path.exists(src):
                     logger.warning(f"persisted USB cam {cid}: raw path missing on disk, skip: {src}")
+                    _CAMERA_PORT_PROBLEMS[str(cid)] = "Its saved device is gone. Pick its USB port on the Cameras tab."
+                    continue
+                if not _claim(os.path.realpath(src), cid, src, False, usb_port_label(_bypath_for_node(src) or src)):
                     continue
                 _PERSISTED_CFG_ID_FOR_SOURCE[src] = str(cid)   # 4.0.380 CAM-ID-STABLE
                 result.append(src)
@@ -910,6 +1036,7 @@ def get_camera_config_for_save(cam, cam_id, camera_metadata=None):
         # the operator enters it on the Cameras tab. Consumers convert
         # px → mm only when present.
         "px_per_mm": getattr(cam, 'px_per_mm', None),
+        "px_scale_unit": getattr(cam, 'px_scale_unit', 'mm'),   # 4.0.486
     }
 
     # Include name from metadata if available
@@ -931,29 +1058,33 @@ def get_camera_config_for_save(cam, cam_id, camera_metadata=None):
 
     # Add camera source (URL/path)
     if hasattr(cam, 'source'):
-        # v4.0.143 — normalise raw /dev/videoN → its /dev/v4l/by-path/…
-        # symlink at save time (using the by-path memo captured on the last
-        # successful open). Persistence therefore records the physical USB
-        # bus:port instead of the kernel-assigned videoN index. On next boot
-        # or USB re-enumeration, resolving the same by-path lands on the
-        # same physical camera — no fuzzy hunt, no silent swap between cams.
-        # Never fails the save: any exception falls back to the raw source.
+        # v4.0.143 — persistence records the physical USB port (/dev/v4l/by-path/…),
+        # never the kernel-assigned /dev/videoN. Never fails the save: any exception
+        # falls back to the raw source.
         _src_to_save = cam.source
         try:
-            if isinstance(_src_to_save, str) and _src_to_save.startswith('/dev/video'):
-                with _V4L_BY_PATH_MEMO_LOCK:
-                    _bp = _V4L_BY_PATH_MEMO.get(_src_to_save)
-                if not (_bp and os.path.exists(_bp)):
-                    # 4.0.385 — the memo is only learned AFTER a node delivers a frame, so a
-                    # camera that never streams (a flapping USB port, a wedged UVC device)
-                    # had its RAW /dev/videoN frozen into persistence — and a raw path cannot
-                    # survive re-enumeration, so it could never recover and never earn a memo
-                    # entry either. A self-perpetuating trap; it is how kiancord's cam6 ended
-                    # up stored as /dev/video10. Resolve the by-path straight off the
-                    # filesystem instead, which works with zero frames delivered.
-                    _bp = _bypath_for_node(_src_to_save)
+            # 4.0.466 — a USB camera's saved port IS its identity: save the port it was
+            # configured on, never one worked out from the device number it reads right
+            # now. That number is reassigned on every USB re-enumeration, and the memo
+            # below is keyed by it, so a camera could be saved on ANOTHER camera's port
+            # (kiancord 2026-11-04: camera 4 saved on camera 3's usb-0:4.4). Only an
+            # explicit operator edit (Cameras tab port picker / config upload) changes it.
+            _cfg_bp = getattr(cam, '_config_bypath', None)
+            if isinstance(_cfg_bp, str) and _cfg_bp.startswith('/dev/v4l/by-path/'):
+                _src_to_save = _cfg_bp
+            elif isinstance(_src_to_save, str) and _src_to_save.startswith('/dev/video'):
+                # A camera opened on a raw node (no port saved yet): the port of the node it
+                # is reading NOW, resolved on the filesystem. 4.0.385 — this works with zero
+                # frames delivered (a never-streaming camera kept its raw node in the config,
+                # kiancord cam6 /dev/video10). The memo (keyed by node number, possibly stale)
+                # only stands in when that node is gone.
+                _bp = _bypath_for_node(_src_to_save)
+                if not _bp and not os.path.exists(_src_to_save):
+                    with _V4L_BY_PATH_MEMO_LOCK:
+                        _bp = _V4L_BY_PATH_MEMO.get(_src_to_save)
                 if _bp and os.path.exists(_bp):
                     _src_to_save = _bp
+                    cam._config_bypath = _bp   # from its first save on, this port is its identity
         except Exception:
             pass
         config["source"] = _src_to_save
@@ -1013,10 +1144,13 @@ def get_camera_config_for_save(cam, cam_id, camera_metadata=None):
 
     return config
 
-def apply_camera_config_from_saved(cam, saved_config):
+def apply_camera_config_from_saved(cam, saved_config, hardware=True):
     """Apply configuration to a running camera (runtime changes from UI/API).
 
     Also used at startup for IP cameras added after initial USB camera creation.
+    hardware=False (4.0.466): only RECORD the values (ROI, flags, _saved_props) — for a
+    USB camera about to re-open on another port: its current device may be another
+    camera's sensor, and the re-open applies the recorded values to its own.
     """
     if cam is None or saved_config is None:
         return
@@ -1029,6 +1163,8 @@ def apply_camera_config_from_saved(cam, saved_config):
             cam.px_per_mm = float(_ppm) if _ppm not in (None, "") else None
         except (TypeError, ValueError):
             pass
+    if saved_config.get('px_scale_unit') in ('mm', 'cm', 'm', 'in'):
+        cam.px_scale_unit = saved_config['px_scale_unit']   # 4.0.486
 
     # Apply ROI settings
     cam.roi_enabled = saved_config.get('roi_enabled', False)
@@ -1056,6 +1192,11 @@ def apply_camera_config_from_saved(cam, saved_config):
     _usb = not getattr(cam, 'is_ip_camera', False) and not getattr(cam, 'is_pro_camera', False)
     if 'auto' in saved_config and _usb:
         cam.auto = bool(saved_config['auto'])
+    if _usb and not hardware:
+        for key, prop in prop_map.items():
+            if key in saved_config and hasattr(cam, '_saved_props'):
+                cam._saved_props[prop] = saved_config[key]
+        return
     if _usb and getattr(cam, 'auto', False) and hasattr(cam, '_apply_auto_controls'):
         try:
             for key, prop in prop_map.items():
@@ -1164,7 +1305,16 @@ class CameraBuffer:
                 if source.startswith("/dev/v4l/by-path/"):
                     self._config_bypath = source
                 else:
-                    self._config_bypath = _CONFIG_BYPATH_FOR_SOURCE.get(source)
+                    # 4.0.466 — consumed ONCE, by the buffer it was resolved for (boot loader /
+                    # port picker set it right before): a later camera started on the same node
+                    # NUMBER must not inherit a port that number no longer has.
+                    self._config_bypath = _CONFIG_BYPATH_FOR_SOURCE.pop(source, None)
+                    if not self._config_bypath and source.startswith("/dev/video"):
+                        # 4.0.466 — a USB camera started on a raw node (fresh install,
+                        # auto-detect, CAM_n_PATH) is bound to the port of that node from
+                        # the start: its reconnects follow that port only, and it never
+                        # runs the hunt that took over other cameras' nodes.
+                        self._config_bypath = _bypath_for_node(source)
         except Exception:
             self._config_bypath = None
         # 4.0.54 — register this V4L2 path so the self-heal resolver never
@@ -1181,14 +1331,10 @@ class CameraBuffer:
             self.camera = open_ip_capture(source)
             logger.info(f"Initializing IP camera: {safe_source(source)}")
         else:
-            self.camera = cv2.VideoCapture(source, cv2.CAP_V4L2)
-            logger.info(f"Initializing USB camera: {source}")
-            # v4.0.138 — snapshot the current /dev/v4l/by-path symlink that
-            # points at this /dev/videoN so a later USB renumber can be
-            # recovered deterministically (see _recover_via_by_path).
-            _bp = _remember_by_path(source)
-            if _bp:
-                logger.info(f"USB camera {source}: by-path memo → {_bp}")
+            self.camera = self._open_usb_capture()     # 4.0.466 — its own port only
+            logger.info(f"Initializing USB camera: {self.source}"
+                        + (f" (USB port {usb_port_label(self._config_bypath)})" if self._config_bypath else "")
+                        + ("" if self._capture_open() else " — port empty, waiting for the camera"))
 
         # Set resolution
         self.camera.set(cv2.CAP_PROP_FPS, 30)
@@ -1268,6 +1414,75 @@ class CameraBuffer:
         self._buffer_thread = threading.Thread(target=self.buffer)
         self._buffer_thread.start()
 
+    def _own_port_node(self):
+        """4.0.466 — the /dev/videoN this camera may open: for a camera bound to a USB
+        port, the node that PORT has right now, or None while the port is empty. A camera
+        with no port (raw node, never saved) keeps its own source."""
+        bp = getattr(self, '_config_bypath', None)
+        if not bp:
+            return self.source
+        try:
+            if not os.path.exists(bp):
+                return None
+            node = os.path.realpath(bp)
+        except Exception:
+            return None
+        return node if node.startswith('/dev/video') and os.path.exists(node) else None
+
+    def _open_usb_capture(self):
+        """4.0.466 — open this USB camera on ITS OWN PORT only. Reconnects used to re-open
+        the last /dev/videoN when the port was empty, and the kernel hands that number to
+        the next camera that re-enumerates: the camera then read ANOTHER camera's sensor
+        (its images, detections and ejections filed under the wrong number) and pushed its
+        own settings onto it. Port empty → nothing is opened (a closed capture; the
+        reconnect loop retries). Returns the capture."""
+        node = self._own_port_node()
+        if node is None:
+            # port empty: drop the old node NUMBER too — the kernel gives it to the next camera
+            # that enumerates, and it must not count as this camera's device anywhere
+            if getattr(self, '_config_bypath', None) and self.source != self._config_bypath:
+                _unregister_v4l_binding(self.source)
+                self.source = self._config_bypath
+            return cv2.VideoCapture()
+        if node != self.source:
+            if self.source:
+                logger.warning(f"USB port {usb_port_label(self._config_bypath)}: now {node} (was {self.source})")
+            _unregister_v4l_binding(self.source)
+            self.source = node
+            _register_v4l_binding(node)
+        cap = cv2.VideoCapture(node, cv2.CAP_V4L2)
+        if getattr(self, '_config_bypath', None) and self._own_port_node() != node:
+            # the port re-enumerated while it opened: this node may be another camera's now
+            try:
+                cap.release()
+            except Exception:
+                pass
+            return cv2.VideoCapture()
+        _remember_by_path(node)
+        return cap
+
+    def _capture_open(self) -> bool:
+        try:
+            return bool(self.camera is not None and self.camera.isOpened())
+        except Exception:
+            return False
+
+    def set_port(self, by_path) -> bool:
+        """4.0.466 — the operator moved this saved camera to another USB port (port
+        picker / config upload): follow it NOW. Left on the old port, every later save
+        wrote the old port back, or matched this camera to the entry that owns that port
+        (names and settings swapped between cameras)."""
+        if self.is_ip_camera or not by_path or same_usb_port(by_path, self._config_bypath):
+            return False
+        logger.warning(f"camera port changed by the operator: USB port {usb_port_label(self._config_bypath)} "
+                       f"→ {usb_port_label(by_path)}")
+        self._config_bypath = by_path
+        try:
+            self.restart_camera()      # the buffer thread re-opens on the new port between reads
+        except Exception as e:
+            logger.warning(f"re-open on USB port {usb_port_label(by_path)} deferred: {e}")
+        return True
+
     def _apply_saved_props(self):
         """Re-apply saved camera properties after reconnect.
 
@@ -1276,6 +1491,8 @@ class CameraBuffer:
         skip the manual CAP_PROP_EXPOSURE write — otherwise the reconnect path
         would clobber the AE every time the camera dropped and re-attached.
         """
+        if not self.is_ip_camera and not self._capture_open():
+            return   # 4.0.466 — nothing open (port empty): never touch a device that isn't ours
         # Re-apply base camera settings (resolution, format)
         self.camera.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
         self.camera.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
@@ -1294,6 +1511,8 @@ class CameraBuffer:
     def _apply_auto_controls(self):
         """4.0.416 — "Auto" (USB): the camera runs exposure, white balance and gain
         itself; every other image control goes back to the camera's own default."""
+        if not self._capture_open():
+            return   # 4.0.466 — the reset opens self.source itself: only when it is OUR port's node
         try:
             reset = v4l2_reset_to_camera_defaults(self.source)
             self.camera.set(cv2.CAP_PROP_AUTO_EXPOSURE, 3)
@@ -1407,6 +1626,7 @@ class CameraBuffer:
         stale_reconnect_cycles = 0
         STALE_CYCLES_BEFORE_HEAL = 3
         _bypath_ctr = 0   # 4.0.368 — throttle for the proactive by-path drift check
+        _gone_checks = 0  # 4.0.466 — consecutive drift checks that found the port link missing
         _last_live = time.monotonic()   # 4.0.415 — last accepted frame (or (re)open), for the freeze watchdog
 
         while True:
@@ -1436,6 +1656,8 @@ class CameraBuffer:
                 _bypath_ctr += 1
                 if not self.is_ip_camera and self._config_bypath and _bypath_ctr >= 10:
                     _bypath_ctr = 0
+                    # a port link missing on TWO checks in a row (~2 s) is gone, not a udev flicker
+                    _gone_checks = 0 if os.path.exists(self._config_bypath) else _gone_checks + 1
                     try:
                         _fresh = os.path.realpath(self._config_bypath)
                     except Exception:
@@ -1447,13 +1669,21 @@ class CameraBuffer:
                             self.camera.release()
                         except Exception:
                             pass
-                        _unregister_v4l_binding(self.source)
-                        self.source = _fresh
-                        _register_v4l_binding(self.source)
-                        self.camera = cv2.VideoCapture(self.source, cv2.CAP_V4L2)
+                        self.camera = self._open_usb_capture()   # 4.0.466 — re-checks the port after opening
                         self._apply_saved_props()
                         failure_count = 0
                         stale_reconnect_cycles = 0
+                    elif self._capture_open() and not os.path.exists(self._config_bypath) and _gone_checks >= 2:
+                        # 4.0.466 — its port vanished (unplugged): close now, so this camera never
+                        # holds or re-opens the old node number the kernel will hand out again
+                        logger.warning(f"USB port {usb_port_label(self._config_bypath)} gone - camera closed, "
+                                       f"waiting for it on that port")
+                        try:
+                            self.camera.release()
+                        except Exception:
+                            pass
+                        self.camera = self._open_usb_capture()   # port empty → closed, source = port
+                        self.success = False
                 # 4.0.415 — a read that ran into the read timeout is a failed read even
                 # when grab() "succeeds": on timeout OpenCV flushes FFMPEG's decoder, which
                 # hands back one delayed picture. Counting it as live reset failure_count
@@ -1524,9 +1754,13 @@ class CameraBuffer:
                                 _lbl = safe_source(self.source)
                                 logger.info(f"Reconnect backoff: waiting {_backoff}s before re-opening {_lbl} (attempt {consecutive_reconnects})")
                             _slept = 0.0
+                            _waiting_port = (not self.is_ip_camera and self._config_bypath
+                                             and not os.path.exists(self._config_bypath))
                             while (_slept < _backoff and not self.stop
                                    and getattr(self, "_buffer_gen", 0) == _my_gen
-                                   and not getattr(self, "_restart_requested", False)):   # 4.0.431 — restart = retry now
+                                   and not getattr(self, "_restart_requested", False)   # 4.0.431 — restart = retry now
+                                   # 4.0.466 — a camera waiting on its empty port opens the moment it appears
+                                   and not (_waiting_port and os.path.exists(self._config_bypath))):
                                 _nap = min(0.5, _backoff - _slept)
                                 time.sleep(_nap)
                                 _slept += _nap
@@ -1540,28 +1774,9 @@ class CameraBuffer:
                             # and switch self.source. Scoped to USB — RTSP/HTTP
                             # keeps the old blind-retry behaviour.
                             if not self.is_ip_camera:
-                                # 4.0.367 — DURABLE, memo-independent recovery FIRST:
-                                # re-resolve the camera's stable config by-path to
-                                # whatever /dev/videoN its USB port has right now. This
-                                # fixes the "camera breaks on every restart / mid-run
-                                # re-enumeration" case where the boot-resolved raw node
-                                # went stale and never delivered a frame (so the
-                                # memo-based resolver below has nothing to map back).
-                                if self._config_bypath and os.path.exists(self._config_bypath):
-                                    try:
-                                        fresh = os.path.realpath(self._config_bypath)
-                                    except Exception:
-                                        fresh = None
-                                    if (fresh and fresh.startswith("/dev/video")
-                                            and os.path.exists(fresh) and fresh != self.source):
-                                        logger.warning(
-                                            f"by-path re-resolve: {self.source} → {fresh} "
-                                            f"(via config by-path {self._config_bypath})"
-                                        )
-                                        _unregister_v4l_binding(self.source)
-                                        self.source = fresh
-                                        _register_v4l_binding(self.source)
-                                        stale_reconnect_cycles = 0
+                                # 4.0.367 — a camera bound to a USB port re-opens on whatever
+                                # /dev/videoN that port has right now (4.0.466: in
+                                # _open_usb_capture below — and NOTHING while the port is empty).
                                 # Secondary: memo/fuzzy self-heal after N blind cycles.
                                 # 4.0.452 — NOT for a camera with a config by-path: its USB port
                                 # IS its identity. Unplugged → it stays down; the hunt took over
@@ -1586,14 +1801,14 @@ class CameraBuffer:
                                 self.camera = open_ip_capture(self.source)
                                 logger.info(f"Reconnecting IP camera: {safe_source(self.source)}")
                             else:
-                                self.camera = cv2.VideoCapture(self.source, cv2.CAP_V4L2)
-                                logger.info(f"Reconnecting USB camera: {self.source}")
-                                # v4.0.138 — refresh by-path memo on every reconnect
-                                # so a subsequent USB renumber can be recovered even
-                                # if it happens minutes/hours after the initial open.
-                                _remember_by_path(self.source)
+                                self.camera = self._open_usb_capture()   # 4.0.466 — own port only
+                                if self._capture_open():
+                                    logger.info(f"Reconnecting USB camera: {self.source}")
+                                else:
+                                    logger.info(f"USB camera on port {usb_port_label(self._config_bypath)}: "
+                                                f"port empty — nothing opened, retrying")
 
-                            # Re-apply saved camera properties
+                            # Re-apply saved camera properties (USB: only when its own port opened)
                             self._apply_saved_props()
 
                             # Reset failure counter after reconnect attempt
@@ -1608,6 +1823,19 @@ class CameraBuffer:
             except Exception as e:
                 logger.error(f"Camera buffer error: {e}")
                 time.sleep(0.1)
+        # 4.0.466 — stopped for good by shutdown() (not a restart's thread hand-over): free
+        # the device, so the camera that owns this port can open it
+        if getattr(self, "_release_on_stop", False) and getattr(self, "_buffer_gen", 0) == _my_gen:
+            try:
+                self.camera.release()
+            except Exception:
+                pass
+
+    def shutdown(self):
+        """4.0.466 — stop this camera for good and free its device (the reader thread
+        releases it on its way out, never this thread: see restart_camera)."""
+        self._release_on_stop = True
+        self.stop = True
 
     def read(self):
         frame = self.frame
@@ -1626,20 +1854,12 @@ class CameraBuffer:
         if self.is_ip_camera:
             self.camera = open_ip_capture(self.source)
         else:
-            # same durable re-resolve as the reconnect path: the config by-path → its node now
-            if self._config_bypath and os.path.exists(self._config_bypath):
-                try:
-                    fresh = os.path.realpath(self._config_bypath)
-                except Exception:
-                    fresh = None
-                if fresh and fresh.startswith("/dev/video") and os.path.exists(fresh) and fresh != self.source:
-                    _unregister_v4l_binding(self.source)
-                    self.source = fresh
-                    _register_v4l_binding(self.source)
-            self.camera = cv2.VideoCapture(self.source, cv2.CAP_V4L2)
-            _remember_by_path(self.source)
+            self.camera = self._open_usb_capture()   # 4.0.466 — own port only (nothing if empty)
         self._apply_saved_props()
-        logger.info(f"Camera {safe_source(self.source)} re-opened ({why})")
+        if self.is_ip_camera or self._capture_open():
+            logger.info(f"Camera {safe_source(self.source)} re-opened ({why})")
+        else:
+            logger.info(f"Camera on USB port {usb_port_label(self._config_bypath)}: port empty, nothing opened ({why})")
 
     def restart_camera(self):
         """Operator restart (/api/camera/{id}/restart).

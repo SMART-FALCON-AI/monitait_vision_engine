@@ -442,6 +442,95 @@ def _set_db_pending(on):
         pass
 
 
+# 4.0.466 PORT-LOCK — a saved USB camera's port (/dev/v4l/by-path/…) IS its identity.
+# Every config write passes _merge_and_persist, so the rule is enforced HERE, for every
+# writer present or future: no write may change a saved camera's port, or put another
+# entry on a port a saved camera holds — except inside explicit_port_edit(): the
+# operator's port picker and a config upload. (kiancord 2026-11-04: a save put camera 4
+# on camera 3's port; its own camera then sat unused for 31 h.)
+_PORT_EDIT = _threading.local()
+
+
+class explicit_port_edit:
+    """Context manager for the ONLY writes allowed to change USB camera ports."""
+    def __enter__(self):
+        _PORT_EDIT.depth = getattr(_PORT_EDIT, "depth", 0) + 1
+        return self
+
+    def __exit__(self, *exc):
+        _PORT_EDIT.depth = max(0, getattr(_PORT_EDIT, "depth", 1) - 1)
+        return False
+
+
+def _is_bypath(s):
+    return str(s or "").startswith("/dev/v4l/by-path/")
+
+
+def _port_key(s):
+    """One spelling per port: newer udev also names `…-usb-0:7:…` as `…-usbv2-0:7:…`."""
+    import re as _re
+    return _re.sub(r"-usbv\d+-", "-usb-", str(s or ""))
+
+
+def _same_device(a, b):
+    a, b = str(a or ""), str(b or "")
+    if not a or not b:
+        return False
+    if _port_key(a) == _port_key(b):
+        return True
+    try:
+        ra, rb = os.path.realpath(a), os.path.realpath(b)
+        return ra == rb and ra.startswith("/dev/video") and os.path.exists(ra)
+    except Exception:
+        return False
+
+
+def _guard_usb_ports(stored_cams, new_svc):
+    """Returns new_svc with every saved USB port kept (see PORT-LOCK above)."""
+    if getattr(_PORT_EDIT, "depth", 0) or not isinstance(stored_cams, dict) or not isinstance(new_svc, dict):
+        return new_svc
+    new_cams = new_svc.get("cameras")
+    if not isinstance(new_cams, dict):
+        new_cams = {}          # a service_config written without its cameras keeps the saved ones
+    out, fixed = dict(new_cams), []
+    held = {}
+    for k, old in stored_cams.items():
+        old = old if isinstance(old, dict) else {}
+        if str(old.get("type") or "usb").lower() != "usb" or not _is_bypath(old.get("source")):
+            continue
+        held[str(k)] = old["source"]
+        if str(k) not in out:
+            # a write without this camera (a stale whole-config save) must not delete it:
+            # only an upload (explicit) removes saved cameras
+            out[str(k)] = old
+            fixed.append(f"camera {k} kept (the write had dropped it)")
+            continue
+        ne = out.get(str(k))
+        if (isinstance(ne, dict) and str(ne.get("type") or "usb").lower() == "usb"
+                and _port_key(ne.get("source")) != _port_key(old["source"])):
+            out[str(k)] = {**ne, "source": old["source"]}          # 1. it keeps its port
+            fixed.append(f"camera {k} kept USB port {old['source'].split('/')[-1]} (write had {ne.get('source')})")
+    for k, ne in list(out.items()):
+        if not isinstance(ne, dict) or str(k) in held or str(ne.get("type") or "usb").lower() != "usb":
+            continue
+        src = ne.get("source")
+        owner = next((h for h, p in held.items() if h in out and _same_device(p, src)), None)
+        if owner is None:
+            continue
+        prev = (stored_cams.get(k) or {}).get("source") if isinstance(stored_cams.get(k), dict) else None
+        if prev and prev != src:
+            out[k] = {**ne, "source": prev}                          # 2. keeps what it had
+        elif not prev:
+            out.pop(k)                                                # 3. a new duplicate: dropped
+        else:
+            continue
+        fixed.append(f"camera {k} NOT put on camera {owner}'s USB port ({src})")
+    if not fixed:
+        return new_svc
+    logger.error("[PORT-LOCK] " + "; ".join(fixed))
+    return {**new_svc, "cameras": out}
+
+
 def _merge_and_persist(partial, updated_by="mve"):
     """Merge `partial` into the current config and write the SAME object to BOTH stores.
 
@@ -495,6 +584,14 @@ def _merge_and_persist(partial, updated_by="mve"):
             logger.error(f"[ONE-KEY] config NOT saved — it contains NaN/Infinity "
                          f"({','.join(map(str, partial.keys()))})")
             return False
+
+        # 4.0.466 PORT-LOCK — against the authoritative stored copy, under the write lock
+        if isinstance(partial.get("service_config"), dict):
+            _stored_svc = (base or {}).get("service_config") if isinstance(base, dict) else None
+            if isinstance(_stored_svc, dict):
+                _g = _guard_usb_ports(_stored_svc.get("cameras"), partial["service_config"])
+                if _g is not partial["service_config"]:
+                    partial = {**partial, "service_config": _g}
 
         merged = dict(base or {})
         merged.update(partial)

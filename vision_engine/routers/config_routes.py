@@ -52,31 +52,69 @@ def _merge_running_cameras(saved: dict, running: list) -> dict:
     restart (nafis-pardis lost its new camera 12 this way). And because runtime ids are
     positional, a running camera's settings could land on another camera's entry.
 
-    Which entry is a running camera's: (1) the saved entry with the SAME source
+    Which entry is a running camera's: (0) 4.0.466 — its own number (runtime number =
+    saved number), keeping a USB camera's saved port; else (1) the saved entry with the SAME source
     (by-path / URL / basler serial — the physical camera); else (2) its runtime id, if
     that key is free or already holds this same source; else (3) a fresh id — so a save
     can never overwrite another camera's saved entry. Saved entries of cameras that are
     not running are kept untouched (they show as "down", like a dead IP camera)."""
+    from services.camera import same_usb_port
     merged = {str(k): v for k, v in (saved or {}).items()}
-    by_source = {}
-    for k, v in merged.items():
-        src = str((v or {}).get("source") or "")
-        if src and src not in by_source:
-            by_source[src] = k
+    BP = "/dev/v4l/by-path/"
+
+    def _src(e):
+        return str((e or {}).get("source") or "") if isinstance(e, dict) else ""
+
+    def _usb(e):
+        return isinstance(e, dict) and str(e.get("type") or "usb").lower() == "usb"
+
+    def _saved_key_for(src):
+        # 4.0.466 — exact source first; by DEVICE only against enabled saved PORTS (one port
+        # under two names is one camera). A raw /dev/videoN entry never matches by device:
+        # its number may be another camera's port right now (that wrote one camera's
+        # settings and port into another camera's entry).
+        live = [(k, v) for k, v in merged.items() if isinstance(v, dict) and v.get("enabled", True)]
+        for k, v in live:
+            if _src(v) and _src(v) == src:
+                return k
+        for k, v in live:
+            if _src(v).startswith(BP) and same_usb_port(_src(v), src):
+                return k
+        return None
+
     claimed, pending = set(), []
     for cam_id, cfg in running:
         if not cfg:
             continue
-        key = by_source.get(str(cfg.get("source") or ""))
+        src = _src(cfg)
+        if not src:
+            # 4.0.466 — a camera that failed to start has no source: its saved entry stays as
+            # it is (it was saved as a NEW ghost camera "USB Camera N (failed)")
+            continue
+        own = str(cam_id)
+        mine = merged.get(own) if own not in claimed else None
+        # 4.0.466 — (0) its OWN number first: a running camera's number IS its saved number.
+        # A USB camera saved on a port keeps that port (a save never moves a camera, PORT-LOCK).
+        if isinstance(mine, dict) and ((_usb(mine) and _usb(cfg) and _src(mine).startswith(BP))
+                                       or _src(mine) == src or same_usb_port(_src(mine), src)):
+            if _usb(mine) and _src(mine).startswith(BP):
+                cfg = {**cfg, "source": _src(mine)}
+            merged[own] = cfg
+            claimed.add(own)
+            continue
+        key = _saved_key_for(src)
         if key is not None and key not in claimed:
+            _keep = _src(merged.get(key))
+            if _keep.startswith(BP) and same_usb_port(_keep, src):
+                cfg = {**cfg, "source": _keep}   # the saved name of the port, as the operator set it
             merged[key] = cfg
             claimed.add(key)
         else:
             pending.append((cam_id, cfg))
     for cam_id, cfg in pending:
         key = str(cam_id)
-        held = str((merged.get(key) or {}).get("source") or "")
-        if key in claimed or (key in merged and held and held != str(cfg.get("source") or "")):
+        held = _src(merged.get(key))
+        if key in claimed or (key in merged and held and not same_usb_port(held, _src(cfg))):
             nums = [int(k) for k in merged if k.isdigit()]
             key = str((max(nums) + 1) if nums else 1)
         merged[key] = cfg

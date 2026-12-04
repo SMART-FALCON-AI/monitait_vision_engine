@@ -26,7 +26,7 @@ from typing import Dict, Any, List
 import config as cfg
 from services.camera import (
     CameraBuffer, DETECTED_CAMERAS, persisted_cfg_id_for_source, safe_source,
-    CAM_1_PATH, CAM_2_PATH, CAM_3_PATH, CAM_4_PATH,
+    CAM_1_PATH, CAM_2_PATH, CAM_3_PATH, CAM_4_PATH, _bypath_for_node,
 )
 from redis import Redis as DirectRedis
 from services.redis_service import RedisConnection
@@ -705,6 +705,43 @@ def _open_serial(port, baud):
     return s
 
 
+def assign_camera_ids(camera_paths, cam_cfgs):
+    """4.0.466 — the runtime number of each boot camera = the number it is SAVED under.
+
+    A camera is matched to its saved entry by its port (the boot loader's port → id map,
+    or the entry whose source is this path / this node's port). Cameras with no saved
+    entry (fresh install, auto-detect, a new Basler) keep their position when that number
+    is free, else take the lowest number no saved camera holds. A missing camera leaves
+    its number empty instead of shifting every camera after it."""
+    cam_cfgs = cam_cfgs or {}
+    cfg_id_for_src = {}
+    for k, v in cam_cfgs.items():
+        s = str((v or {}).get("source") or "")
+        if s and s not in cfg_id_for_src:
+            cfg_id_for_src[s] = str(k)
+    # numbers held by saved cameras with a known source (a camera that is down keeps its number)
+    reserved = {int(k) for k, v in cam_cfgs.items() if str(k).isdigit() and (v or {}).get("source")}
+    ids = []
+    for cam_path in camera_paths:
+        cid = persisted_cfg_id_for_source(cam_path) or cfg_id_for_src.get(str(cam_path))
+        if cid is None and isinstance(cam_path, str) and cam_path.startswith("/dev/video"):
+            cid = cfg_id_for_src.get(str(_bypath_for_node(cam_path) or ""))
+        cid = int(cid) if cid is not None and str(cid).isdigit() and int(cid) > 0 else None
+        ids.append(cid if cid is not None and cid not in ids else None)
+    used = {i for i in ids if i is not None}
+    nxt = 1
+    for pos, cid in enumerate(ids):
+        if cid is None:
+            want = pos + 1
+            if want in used or want in reserved:
+                while nxt in used or nxt in reserved:
+                    nxt += 1
+                want = nxt
+            ids[pos] = want
+            used.add(want)
+    return ids
+
+
 class ArduinoSocket:
     def __init__(self, camera_paths: List[str] = None, camera_configs: dict = None,
                  serial_port=None, serial_baudrate=None):
@@ -834,27 +871,25 @@ class ArduinoSocket:
         else:
             logger.info("No USB cameras configured. Use IP Camera Discovery to add IP cameras.")
 
-        # Initialize cameras dynamically (1-indexed for backward compatibility)
+        # 4.0.466 — every camera runs under the number it is SAVED under. The boot list
+        # only holds the cameras that opened, and they used to be numbered by position:
+        # one missing camera (empty port, or two cameras saved on one port) gave every
+        # camera after it the next one's number — its images, ejection/lane position and
+        # settings (applied by number at boot) all belonged to a different camera
+        # (kiancord 2026-11-04: images of cameras 5 and 6 filed as 4 and 5). A missing
+        # camera now leaves its number empty. Cameras with no saved entry (fresh install,
+        # auto-detect, a new Basler) keep their position when that number is free.
         _cam_cfgs = camera_configs or {}
-        for idx, cam_path in enumerate(camera_paths, start=1):
+        _ids = assign_camera_ids(camera_paths, _cam_cfgs)
+        # camera_paths is read by number everywhere (camera_paths[id - 1])
+        self.camera_paths = [None] * max(_ids, default=0)
+        for _cid, cam_path in zip(_ids, camera_paths):
+            self.camera_paths[_cid - 1] = cam_path
+        if _ids != list(range(1, len(_ids) + 1)):
+            logger.info(f"Camera numbers from the saved config: {_ids}")
+        for idx, cam_path in zip(_ids, camera_paths):
             try:
-                # 4.0.380 CAM-ID-STABLE — settings must follow the PHYSICAL camera,
-                # not its position in the boot list. Look the config up under the ID
-                # this source was actually persisted with; only fall back to the
-                # positional index when there is no persisted identity (fresh install
-                # or auto-detect). Without this, a non-contiguous persisted ID set
-                # (left behind by a deleted or ghost camera) hands each camera the
-                # settings of a different one — or CameraBuffer defaults.
-                _cfg_id = persisted_cfg_id_for_source(cam_path)
-                if _cfg_id is not None and _cfg_id in _cam_cfgs:
-                    cc = _cam_cfgs.get(_cfg_id, {})
-                    if _cfg_id != str(idx):
-                        logger.info(
-                            f"Camera {idx}: using persisted config id {_cfg_id} "
-                            f"for {cam_path} (positional lookup would have read id {idx})"
-                        )
-                else:
-                    cc = _cam_cfgs.get(str(idx), {})
+                cc = _cam_cfgs.get(str(idx), {})
                 cam = CameraBuffer(
                     cam_path,
                     exposure=cc.get('exposure', 100),
@@ -875,6 +910,10 @@ class ArduinoSocket:
                     cam.px_per_mm = float(_ppm) if _ppm not in (None, "") else None
                 except (TypeError, ValueError):
                     cam.px_per_mm = None
+                _psu = cc.get('px_scale_unit')   # 4.0.486
+                cam.px_scale_unit = _psu if _psu in ('mm', 'cm', 'm', 'in') else 'mm'
+                # 4.0.466 — opened as a SAVED camera (its number + source come from the config)
+                cam._saved_at_boot = bool((_cam_cfgs.get(str(idx)) or {}).get("source"))
                 self.cameras[idx] = cam
                 logger.info(f"Camera {idx} initialized: {safe_source(cam_path)} (success={cam.success})")
 
@@ -1079,6 +1118,8 @@ class ArduinoSocket:
         bound, unchanged, missing = set(), [], []
         for cam_id, cam in list(self.cameras.items()):
             boot = self.camera_paths[cam_id - 1] if 0 < cam_id <= len(self.camera_paths) else None
+            if getattr(cam, "_config_bypath", None):
+                boot = None   # 4.0.466 — bound to its port: its boot node NUMBER may be another camera's now
             src = getattr(cam, "source", None) or boot
             for p in (src, boot):
                 if isinstance(p, str) and p.startswith("/dev/"):
@@ -2273,7 +2314,10 @@ class ArduinoSocket:
                             # producing the "bbox from phase-1 image drawn on
                             # phase-2 image" visual mismatch operators have been
                             # reporting on khoy + razin.
-                            for cam_id in phase.cameras:
+                            # 4.0.474 — an 'All cameras' phase captures every camera there is now
+                            _ph_cams = (sorted(self.cameras.keys()) if getattr(phase, "all_cameras", False)
+                                        else phase.cameras)
+                            for cam_id in _ph_cams:
                                 cam = self.cameras.get(cam_id)
                                 if cam and cam.success:
                                     capture_ts = time.time()

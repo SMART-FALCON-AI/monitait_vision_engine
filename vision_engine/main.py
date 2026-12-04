@@ -482,8 +482,21 @@ def apply_config_settings(config, watcher_inst=None, full_data=None, boot=False)
             cam = watcher_inst.cameras.get(cam_id) if hasattr(watcher_inst, 'cameras') else None
 
             if cam is not None:
-                # Camera exists - apply config to existing camera
-                apply_camera_config_from_saved(cam, cam_config)
+                # 4.0.466 — the saved USB port is the camera's identity: if this config puts
+                # the camera on another port (config upload, or the DB copy differs from what
+                # boot opened), the running camera follows it NOW. Left on the old port, the
+                # next save wrote the old port back, or filed its names/settings under the
+                # camera that owns that port.
+                _src = str(cam_config.get("source") or "")
+                from services.camera import same_usb_port as _same_port
+                _moving = (cam_type == "usb" and _src.startswith("/dev/v4l/by-path/") and hasattr(cam, "set_port")
+                           and not _same_port(_src, getattr(cam, "_config_bypath", None)))
+                # Camera exists - apply config to existing camera. A camera about to move only
+                # RECORDS its settings first: its current device may be the other camera's
+                # sensor (a swap); the re-open on its new port applies them.
+                apply_camera_config_from_saved(cam, cam_config, hardware=not _moving)
+                if _moving:
+                    cam.set_port(_src)
                 # 4.0.50 — refresh camera_metadata so the operator's persisted
                 # `name`, `type`, `model`, `serial` beat the boot loop's default
                 # ("USB Camera N", type=usb). Without this, a Basler that was
@@ -617,6 +630,26 @@ def apply_config_settings(config, watcher_inst=None, full_data=None, boot=False)
 
     # IP cameras are now loaded from the unified "cameras" structure above
 
+    # 4.0.466 — at boot the USB cameras were opened from the config read at import time,
+    # before the boot DB wait (on a cold start: the disk copy). If the authoritative config
+    # applied here differs, a SAVED USB camera it no longer has is stopped and its device
+    # freed (it would keep reading a port another camera now owns), and saved cameras not
+    # running yet (only in this config) are started on their own ports.
+    if boot and watcher_inst is not None and isinstance(config.get("cameras"), dict) and config["cameras"]:
+        for _rid, _rc in list(getattr(watcher_inst, "cameras", {}).items()):
+            if (getattr(_rc, "_saved_at_boot", False) and str(_rid) not in config["cameras"]
+                    and not getattr(_rc, "is_ip_camera", True) and hasattr(_rc, "shutdown")):
+                logger.warning(f"[CAM-BOOT] camera {_rid} is not in the saved config - stopped, its USB port freed")
+                _rc.shutdown()
+                watcher_inst.cameras.pop(_rid, None)
+        try:
+            from routers.cameras import _open_unblocked_cameras
+            _also = _open_unblocked_cameras(watcher_inst, config["cameras"])
+            if _also:
+                logger.info(f"[CAM-BOOT] started saved camera(s) {_also} on their own USB ports")
+        except Exception as _oe:
+            logger.warning(f"[CAM-BOOT] starting saved cameras failed: {_oe}")
+
     # Sync all config changes back to the config module so other modules see them
     for _name in [
         'EJECTOR_ENABLED', 'EJECTOR_OFFSET', 'EJECTOR_DELAY', 'EJECTOR_DURATION', 'EJECTOR_POLL_INTERVAL',
@@ -694,6 +727,7 @@ def apply_states_from_config(sm):
         config = load_service_config()
         if not config or "states" not in config:
             logger.info("No saved states configuration found")
+            sm.ensure_ids()
             return False
 
         states_config = config["states"]
@@ -703,6 +737,29 @@ def apply_states_from_config(sm):
             state = State.from_dict(state_data)
             sm.add_state(state)
             states_loaded += 1
+
+        # 4.0.474 — the 9 built-in states are added ONCE to a site's saved states (a saved
+        # state of the same name wins). After that the saved list is the truth: a built-in
+        # state the operator deleted stays deleted after a restart.
+        sm.ensure_ids()
+        from services.state_machine import DEFAULT_STATES_VERSION
+        if config.get("default_states_seeded") == DEFAULT_STATES_VERSION:
+            for _n in list(sm.states):
+                if _n not in states_config:
+                    sm.states.pop(_n, None)
+            if sm.states and (sm.current_state is None or sm.current_state.name not in sm.states):
+                sm.current_state = next(iter(sm.states.values()))
+        else:
+            try:
+                from config import mutate_service_config
+
+                def _seed(c):
+                    c["states"] = {n: s.to_dict() for n, s in sm.states.items()}
+                    c["default_states_seeded"] = DEFAULT_STATES_VERSION
+                mutate_service_config(_seed)
+                logger.info(f"Built-in states added: {[n for n in sm.states if n not in states_config]}")
+            except Exception as _se:
+                logger.warning(f"could not save the built-in states: {_se}")
 
         # Set current state if specified
         current_state_name = config.get("current_state_name", "default")
@@ -758,6 +815,7 @@ from routers.security import router as security_router  # 4.0.357 — auth + aud
 from routers.watchers import router as watchers_router  # 4.0.359 — external-machine (Watcher Jet) metrics
 from routers.billing import router as billing_router  # 4.0.362 — plans/subscription/payment/API-keys/service
 from routers.support import router as support_router  # 4.0.381 — operator support chat over Matrix
+from routers.ai_watch import router as ai_watch_router  # 4.0.477 — dashboard AI notifications that learn from 👍/👎
 
 
 # 4.0.357 — audit every mutating request to a protected path, and (ONLY when an
@@ -823,6 +881,7 @@ app.include_router(security_router)  # 4.0.357 — /api/auth/** + /api/audit (op
 app.include_router(watchers_router)  # 4.0.359 — /api/factory/update-watcher/ ingest + /api/watchers read
 app.include_router(billing_router)  # 4.0.362 — /api/billing/** plans/subscription/payment/keys/service
 app.include_router(support_router)  # 4.0.381 — /api/support/** operator support chat (Matrix-backed)
+app.include_router(ai_watch_router)  # 4.0.477 — /api/ai_watch/**
 app.include_router(ws_router)
 app.include_router(commands_router)  # MUST be last (catch-all /{command})
 
@@ -835,6 +894,16 @@ async def _start_notifications_scheduler():
         start_scheduler(app)
     except Exception as _e:
         logger.warning(f"notifications scheduler failed to start: {_e}")
+
+
+@app.on_event("startup")
+async def _start_ai_watch():
+    """4.0.477 — AI Watch: periodic line checks + optional AI review → dashboard notifications."""
+    try:
+        from services.ai_watch import start as _aw_start
+        _aw_start(app)
+    except Exception as _e:
+        logger.warning(f"AI watch failed to start: {_e}")
 
 
 @app.on_event("startup")
@@ -862,6 +931,8 @@ async def _start_camera_station_counter():
     try:
         from services.watcher_metrics import start_camera_counter
         start_camera_counter()
+        from services.watcher_metrics import start_oee_history
+        start_oee_history(app)       # 4.0.488 — OEE stored through every shift
     except Exception as _e:
         logger.warning(f"camera-station counter failed to start: {_e}")
 
@@ -1091,6 +1162,40 @@ logger.info(f"Pipeline manager initialized: current pipeline={pipeline_manager.c
 app.state.watcher = watcher
 app.state.watcher_instance = watcher  # Alias used by routers
 app.state.cameras = watcher.cameras
+
+
+def _usb_hotplug_loop():
+    """4.0.473 — USB hot-plug. Every 3 s: a camera on a USB port no saved camera owns is
+    added (next number, default settings), opened and joins the active state — no restart,
+    no UI needed, no prompt. Waits 45 s first so boot opens the saved cameras."""
+    import time as _t
+    import glob as _glob
+    _t.sleep(45)
+    from routers.cameras import _auto_add_detected_usb
+    last, last_t = None, 0.0
+    while True:
+        try:
+            links = tuple(sorted(_glob.glob('/dev/v4l/by-path/*-video-index0')))
+            # work when the set of plugged-in ports changed (and once a minute regardless)
+            if links != last or _t.monotonic() - last_t > 60:
+                added = _auto_add_detected_usb(watcher, force=True, state_manager=state_manager)
+                if added:
+                    logger.info(f"[CAM-ADD] hot-plug: added camera(s) {added}")
+                # a saved camera that is not running (never opened) opens on its own port now
+                from routers.cameras import _open_unblocked_cameras, _AUTO_ADD_LOCK
+                with _AUTO_ADD_LOCK:
+                    opened = _open_unblocked_cameras(
+                        watcher, (load_service_config() or {}).get("cameras") or {})
+                if opened:
+                    logger.info(f"[CAM-ADD] hot-plug: opened saved camera(s) {opened}")
+                last, last_t = links, _t.monotonic()
+        except Exception as e:
+            logger.warning(f"[CAM-ADD] hot-plug check failed: {e}")
+            last = None
+        _t.sleep(3)
+
+
+threading.Thread(target=_usb_hotplug_loop, daemon=True, name="usb-hotplug").start()
 app.state.redis_conn = watcher.redis_connection
 app.state.state_manager = state_manager
 app.state.pipeline_manager = pipeline_manager

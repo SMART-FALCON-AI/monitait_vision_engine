@@ -2680,7 +2680,7 @@ def frame_detections(image_path: str = "", request: Request = None):
                 cur.execute(
                     "SELECT detections FROM inference_results WHERE image_path = %s AND shipment = %s "
                     "AND time BETWEEN %s AND %s ORDER BY time DESC LIMIT 1",
-                    (image_path, _parts[0], _cap - _td(seconds=5), _cap + _td(seconds=5)),
+                    (image_path, _parts[0], _cap - _td(seconds=5), _cap + _td(seconds=120)),   # 4.0.485 see render_detected
                 )
                 row = cur.fetchone()
             if not row:   # out-of-pattern path: the old lookup, capped at 3 s
@@ -6652,7 +6652,8 @@ def render_detected(path: str, show: str = "", download: int = 0):
         mtime_ns = resolved.stat().st_mtime_ns
     except Exception:
         mtime_ns = 0
-    key_seed = f"{resolved}|{show}|{mtime_ns}".encode("utf-8")
+    # 4.0.485 — "|w2": renders cached before the wider DB-lookup window may have no boxes
+    key_seed = f"{resolved}|{show}|{mtime_ns}|w2".encode("utf-8")
     cache_key = "render:" + hashlib.sha1(key_seed).hexdigest()
 
     cached = None
@@ -6730,8 +6731,11 @@ def render_detected(path: str, show: str = "", download: int = 0):
                     # between capture and DB insert (~ms in normal flow, but
                     # could be seconds if the DB writer queue was backed up)
                     # still resolves to the right row.
+                    # 4.0.485 — the row is written AFTER the capture: on a busy line the DB
+                    # writer lags more than 5 s (vteam12: 5.1 s) and the frame rendered with
+                    # NO boxes. Allow 2 min after the capture; 5 s before for clock jitter.
                     _t_from = _cap - _td2(seconds=5)
-                    _t_to   = _cap + _td2(seconds=5)
+                    _t_to   = _cap + _td2(seconds=120)
                 # SET LOCAL statement_timeout so a slow-path fallback can't
                 # camp on a pool connection for the whole 9 s pool default.
                 cur = conn.cursor()
@@ -6876,7 +6880,28 @@ def timeline_frame(request: Request, cam: int = 1, col: int = 0, page: int = 0, 
                     matched = frame
                     break
 
-        # Fallback to column-index lookup
+        # 4.0.471 — the clicked frame (`path`) has already left the live buffer (it keeps only
+        # the last ~num_rows frames per camera; on a fast line that is a few seconds). The old
+        # fallback below then served whatever frame sits in that column NOW — a different
+        # frame than the raw image (which is loaded by `path`), so the dashboard showed one
+        # raw and another annotated image. Render THE clicked frame from disk + its stored
+        # detections instead, and never substitute another frame.
+        if not matched and path:
+            rel = path if path.endswith(".jpg") else f"{path}.jpg"
+            rendered = render_detected(rel)
+            img = cv2.imdecode(np.frombuffer(rendered.body, np.uint8), cv2.IMREAD_COLOR)
+            if img is None:
+                raise HTTPException(status_code=404, detail="Frame not found")
+            if image_rotation == 90:
+                img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+            elif image_rotation == 180:
+                img = cv2.rotate(img, cv2.ROTATE_180)
+            elif image_rotation == 270:
+                img = cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
+            _, jpeg = cv2.imencode('.jpg', img, [cv2.IMWRITE_JPEG_QUALITY, 95])
+            return Response(content=jpeg.tobytes(), media_type="image/jpeg")
+
+        # Fallback to column-index lookup (only when no exact frame was asked for)
         if not matched:
             total = len(all_frames)
             end_index = total - page * frames_per_page

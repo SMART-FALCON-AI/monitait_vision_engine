@@ -15,11 +15,11 @@
         <meta name="supported-color-schemes" content="dark">
         <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
         <title>Monitait Vision Engine</title>
-        <link rel="stylesheet" href="/static/css/main.css?v=4.0.464">
+        <link rel="stylesheet" href="/static/css/main.css?v=4.0.513">
     </head>
     <body>
         <!-- 3.25.9 — `?v=X.Y.Z` cache-buster on every custom JS so a deploy + page reload picks up new code without forcing operators to Ctrl+Shift+R. Bump on every version. -->
-        <script src="/static/js/i18n.js?v=4.0.464"></script>
+        <script src="/static/js/i18n.js?v=4.0.513"></script>
         <div class="container">
             <!-- Compact Header: 3-column layout (sticky so tabs are always reachable) -->
             <div style="display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center; margin-bottom: 10px; padding-bottom: 8px; border-bottom: 2px solid var(--border-color); position: sticky; top: 0; z-index: 100; background: var(--bg-color, #0f172a); padding-top: 8px;">
@@ -35,7 +35,7 @@
                          to read on the dark sticky header. Logo kept at 40px and the text stacked to 3
                          short lines so the brand column stays narrow — preserves the 4.0.386 fix that
                          stopped the 10-tab strip from scrolling / Support falling off the right edge. -->
-                    <img src="/static/logo.png?v=4.0.464" alt="MVE — Monitait Vision Engine" title="Monitait Vision Engine" style="height: 40px; width: auto; background: #fff; padding: 4px 6px; border-radius: 6px; box-sizing: border-box; flex: 0 0 auto;">
+                    <img src="/static/logo.png?v=4.0.513" alt="MVE — Monitait Vision Engine" title="Monitait Vision Engine" style="height: 40px; width: auto; background: #fff; padding: 4px 6px; border-radius: 6px; box-sizing: border-box; flex: 0 0 auto;">
                     <div style="min-width: 0;">
                         <div style="font-size: 14px; font-weight: 700; line-height: 1.15; background: linear-gradient(135deg, var(--primary-color), var(--secondary-color)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;">
                             Monitait<br>Vision<br>Engine
@@ -89,15 +89,20 @@
                         <!-- 3.25.0 — Shipment block enlarged + auto-generate button.
                              Generator format: yyyymmddXXX (XXX = chronological seq for today). -->
                         <div class="status-box" style="padding: 10px 12px; background: linear-gradient(135deg, rgba(59,130,246,0.10), rgba(15,23,42,0.4)); border: 1px solid rgba(59,130,246,0.35);">
-                            <div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 4px; letter-spacing: 0.5px; text-transform: uppercase; display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                <span><span data-i18n="shipment">Shipment</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_shipment">Current shipment/batch ID. Click to edit. Click 🎲 to auto-generate a yyyymmddXXX ID.</span></span></span>
+                            <!-- 4.0.478 — label + cut-off badge on ONE line (badge shrinks / ellipsis, full text in its tooltip). -->
+                            <div style="font-size: 10px; color: var(--text-secondary); margin-bottom: 4px; letter-spacing: 0.4px; text-transform: uppercase; display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; white-space: nowrap; min-width: 0;">
+                                <span style="flex-shrink:0;"><span data-i18n="shipment">Shipment</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_shipment">Current shipment/batch ID. Click to edit. Click 🎲 to auto-generate a yyyymmddXXX ID.</span></span></span>
                                 <!-- v4.0.156 — auto-cutoff on/off indicator. Rendered from /api/status by updateStatusUI (SSE-driven).
                                      Grey when disabled; green with the active threshold + unit when enabled. -->
-                                <span id="auto-cutoff-badge" style="display:none; font-size:10px; letter-spacing:0.3px; padding:2px 7px; border-radius:10px; text-transform:none; font-weight:600;">Auto Cut-Off: —</span>
+                                <span id="auto-cutoff-badge" style="display:none; font-size:8px; letter-spacing:0; padding:1px 5px; border-radius:9px; text-transform:none; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; max-width:100%;">Cut-Off: —</span>
                             </div>
-                            <div id="shipment-value" style="display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 18px; font-weight: 700; color: var(--text-primary); line-height: 1.2;" onclick="editShipmentId()" title="Click to edit">
-                                <span id="shipment-text" style="word-break: break-all;">-</span>
-                                <span style="font-size: 13px; opacity: 0.7;">✏️</span>
+                            <!-- 4.0.478 — shipment id on ONE line (font shrinks to fit, see _fitShipmentText) with the Length beside it. -->
+                            <div style="display: flex; align-items: center; gap: 6px; min-width: 0;">
+                            <div id="shipment-value" style="display: flex; align-items: center; gap: 4px; cursor: pointer; font-size: 18px; font-weight: 700; color: var(--text-primary); line-height: 1.2; flex: 1 1 auto; min-width: 0;" onclick="editShipmentId()" title="Click to edit">
+                                <span id="shipment-text" style="white-space: nowrap; overflow: hidden; min-width: 0;">-</span>
+                                <span style="font-size: 10px; opacity: 0.7; flex-shrink: 0;">✏️</span>
+                            </div>
+                            <span id="length-value" data-i18n-title="tip_length" title="Encoder counts since the current shipment began." style="flex-shrink: 0; margin-left: auto; font-size: 12px; font-weight: 700; color: var(--text-primary); white-space: nowrap; font-variant-numeric: tabular-nums;">-</span>
                             </div>
                             <div id="shipment-edit-row" style="display: none; flex-direction: column; gap: 4px; margin-top: 4px;">
                                 <div style="display: flex; gap: 4px; align-items: stretch;">
@@ -109,6 +114,137 @@
                                     <button onclick="cancelEditShipment()" style="padding: 4px 10px; background: var(--text-secondary); color: white; border: none; border-radius: 3px; cursor: pointer; font-weight: 600; font-size: 11px;">✗</button>
                                 </div>
                             </div>
+                        </div>
+
+                        <!-- Live Inference Stats -->
+                        <div class="status-box" style="padding: 5px;">
+                            <!-- 3.25.0 — inline dropdown pickers so the operator can switch capture
+                                 state + inference pipeline directly from the Dashboard, without
+                                 jumping to Cameras / Inference tabs. -->
+                            <!-- 3.25.9 — flex-wrap:nowrap on the Capture row + flex:1 on the select keeps the AI ? button on the SAME LINE as the picker, even when the dashboard column is narrow. -->
+                            <div style="font-size: 9px; color: var(--text-secondary); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;">
+                                <strong style="flex-shrink:0;"><span data-i18n="capture">Capture</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_capture">Current capture state. Pick from the dropdown to switch — runs the active state's phases.</span></span>:</strong>
+                                <select id="dashboard-state-picker" onchange="dashboardActivateState(this.value)" style="background: rgba(15,23,42,0.6); color: var(--primary-color); border: 1px solid rgba(51,65,85,0.6); border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 700; cursor: pointer; flex: 1 1 0; min-width: 0;">
+                                    <option value="" id="dashboard-state-placeholder">…</option>
+                                </select>
+                                <!-- 3.25.3 — AI auto-pick capture state -->
+                                <button onclick="askAiRecommendState()" id="dashboard-state-ai-btn" title="Don't know which state to pick? Ask the AI to recommend one based on the line's current activity + your product." style="background:linear-gradient(135deg,#10b981,#047857); color:#fff; border:none; padding:2px 7px; cursor:pointer; font-size:11px; border-radius:3px; font-weight:600; flex-shrink:0;">?</button>
+                                <!-- Hidden span kept so any legacy reader still finds inference-state-name -->
+                                <span id="inference-state-name" style="display:none;"></span>
+                                <span id="capture-heartbeat" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success-color); margin-left: 4px; opacity: 0;"></span>
+                            </div>
+                            <!-- 4.0.313 — Inference row: flex-wrap:nowrap + flex:1 select + shrink-0 label/? so it
+                                 stays on ONE line, matching the Capture row. -->
+                            <div style="font-size: 9px; color: var(--text-secondary); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;">
+                                <strong style="flex-shrink:0;"><span data-i18n="inference">Inference</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inference">Active inference pipeline (YOLO, math, gradio combos). Pick from the dropdown to switch.</span></span>:</strong>
+                                <select id="dashboard-pipeline-picker" onchange="dashboardActivatePipeline(this.value)" style="background: rgba(15,23,42,0.6); color: var(--primary-color); border: 1px solid rgba(51,65,85,0.6); border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 700; cursor: pointer; flex: 1 1 0; min-width: 0;">
+                                    <option value="" id="dashboard-pipeline-placeholder">…</option>
+                                </select>
+                                <!-- 4.0.313 — AI recommend-pipeline button (mirrors the Capture ?), uses the general mveAi() helper. -->
+                                <button onclick="askAiRecommendPipeline()" id="dashboard-pipeline-ai-btn" title="Not sure which inference pipeline to use? Ask the AI to recommend one for the current line + product." style="background:linear-gradient(135deg,#10b981,#047857); color:#fff; border:none; padding:2px 7px; cursor:pointer; font-size:11px; border-radius:3px; font-weight:600; flex-shrink:0;">?</button>
+                                <span id="inference-service-name" style="display:none;"></span>
+                                <span id="inference-heartbeat" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success-color); margin-left: 4px; opacity: 0;"></span>
+                                <span id="gradio-restart-warning" style="display: none; color: var(--danger-color); font-weight: bold;"> ⚠️</span>
+                            </div>
+                            <!-- 4.0.313 — AI pipeline recommendation panel (hidden until ? clicked). -->
+                            <div id="pipeline-ai-panel" style="display:none; margin-top:6px; padding:6px 8px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.35); border-radius:4px; font-size:11px; line-height:1.45;">
+                                <div id="pipeline-ai-content" style="color:#d1fae5;"></div>
+                            </div>
+                            <!-- 3.25.3 — AI capture-state recommendation panel (hidden until 🤖 ? is clicked) -->
+                            <div id="state-ai-panel" style="display:none; margin-top:6px; padding:6px 8px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.35); border-radius:4px; font-size:11px; line-height:1.45;">
+                                <div id="state-ai-content" style="color:#d1fae5;"></div>
+                                <div id="state-ai-actions" style="display:none; margin-top:4px; gap:4px; flex-direction:row;">
+                                    <button onclick="applyAiRecommendedState()" id="state-ai-apply" data-i18n-prefix="✓ " data-i18n="apply" style="background:var(--primary-color); color:#fff; border:none; padding:2px 8px; cursor:pointer; font-size:10px; border-radius:3px; font-weight:600;">✓ Apply</button>
+                                    <button onclick="document.getElementById('state-ai-panel').style.display='none'" style="background:transparent; color:var(--text-secondary); border:1px solid rgba(51,65,85,0.6); padding:1px 7px; cursor:pointer; font-size:10px; border-radius:3px;">✗</button>
+                                </div>
+                            </div>
+                            <!-- 4.0.2 — pin colour on the latency/FPS row to var(--text-primary) so the strong/inherit chain can't drift to black. -->
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 9px; color: var(--text-primary);">
+                                <div><span data-i18n="latency">Latency</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_latency">Time to process one frame through the inference model (ms).</span></span>: <strong id="inference-time-value" style="color: var(--text-primary);">...</strong></div>
+                                <div><span data-i18n="inf_fps">Inf</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inf_fps">Inference frames per second — how fast the model processes.</span></span>: <strong id="inference-fps-value" style="color: var(--text-primary);">...</strong></div>
+                                <div><span data-i18n="cap_fps">Cap</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_cap_fps">Capture frames per second — how fast the camera captures.</span></span>: <strong id="capture-fps-value" style="color: var(--text-primary);">...</strong>
+                                    <span id="capture-heartbeat-fps" style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--success-color); margin-left: 2px; opacity: 0;"></span>
+                                </div>
+                            </div>
+                            <!-- Queue Status Indicator -->
+                            <div id="queue-status-bar" style="margin-top: 6px; padding: 4px 8px; border-radius: 4px; font-size: 9px; font-weight: 600; display: none; flex-wrap: wrap; align-items: center; gap: 4px;">
+                                <span id="queue-icon">⚠️</span>
+                                <span id="queue-message" style="flex: 1; min-width: 0;">Queue building up</span>
+                            </div>
+                            <!-- Queue Usage Charts -->
+                            <div style="margin-top: 6px; display: flex; gap: 8px; font-size: 8px; color: var(--text-secondary);">
+                                <span style="flex: 1;"><span data-i18n="disk_queue">Disk Queue</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_disk_queue">Frames waiting to be saved to disk. High values mean disk I/O is slow.</span></span></span>
+                                <span style="flex: 1;"><span data-i18n="inf_queue">Inference Queue</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inf_queue">Frames waiting for AI analysis. Hot (red) = urgent for ejector, Cold (blue) = historical.</span></span></span>
+                            </div>
+                            <div style="display: flex; gap: 8px;">
+                                <div style="flex: 1;">
+                                    <canvas id="disk-queue-chart" height="50" style="width: 100%; border-radius: 4px; background: rgba(0,0,0,0.2);"></canvas>
+                                </div>
+                                <div style="flex: 1;">
+                                    <canvas id="inf-queue-chart" height="50" style="width: 100%; border-radius: 4px; background: rgba(0,0,0,0.2);"></canvas>
+                                </div>
+                            </div>
+                            <!-- 4.0.477 — System resources merged into this box as three bars (was its own "System" box). -->
+                            <div style="margin-top: 6px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; font-size: 8px; color: var(--text-secondary);">
+                                <div>
+                                    <div style="display:flex; justify-content:space-between; align-items:baseline; gap:4px; white-space:nowrap;"><span data-i18n-title="tip_cpu" title="CPU usage percentage and core count."><span data-i18n="cpu">CPU</span></span><strong id="system-cpu-value" style="color: var(--primary-color); font-size: 9px;">...</strong></div>
+                                    <div style="height: 6px; margin-top: 2px; border-radius: 3px; background: rgba(148,163,184,0.25); overflow: hidden;"><div id="system-cpu-bar" style="height: 100%; width: 0%; border-radius: 3px; background: var(--success-color); transition: width 0.6s ease, background 0.6s ease;"></div></div>
+                                    <div id="system-cpu-cores" style="font-size: 8px; color: var(--text-secondary); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">...</div>
+                                </div>
+                                <div>
+                                    <div style="display:flex; justify-content:space-between; align-items:baseline; gap:4px; white-space:nowrap;"><span data-i18n-title="tip_ram" title="Memory usage percentage and total available."><span data-i18n="ram">RAM</span></span><strong id="system-ram-value" style="color: var(--primary-color); font-size: 9px;">...</strong></div>
+                                    <div style="height: 6px; margin-top: 2px; border-radius: 3px; background: rgba(148,163,184,0.25); overflow: hidden;"><div id="system-ram-bar" style="height: 100%; width: 0%; border-radius: 3px; background: var(--success-color); transition: width 0.6s ease, background 0.6s ease;"></div></div>
+                                    <div id="system-ram-details" style="font-size: 8px; color: var(--text-secondary); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">...</div>
+                                </div>
+                                <div>
+                                    <div style="display:flex; justify-content:space-between; align-items:baseline; gap:4px; white-space:nowrap;"><span data-i18n-title="tip_disk" title="Disk usage percentage and total capacity."><span data-i18n="disk">Disk</span></span><strong id="system-disk-value" style="color: var(--primary-color); font-size: 9px;">...</strong></div>
+                                    <div style="height: 6px; margin-top: 2px; border-radius: 3px; background: rgba(148,163,184,0.25); overflow: hidden;"><div id="system-disk-bar" style="height: 100%; width: 0%; border-radius: 3px; background: var(--success-color); transition: width 0.6s ease, background 0.6s ease;"></div></div>
+                                    <div id="system-disk-details" style="font-size: 8px; color: var(--text-secondary); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">...</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 4.0.477 — AI notifications (replaces the System box). The AI watch checks
+                             detections, saved images, rules and the operator's past ratings, and posts
+                             notes here; 👍/👎 on each one is how it learns this factory. -->
+                        <!-- 4.0.485 — Review box: the two newest items (each with its own button); hovering
+                             the box rolls the rest DOWN in place, like the Encoder box below (4.0.478 used
+                             a wider panel on top, which covered the buttons the moment the mouse arrived).
+                             The live view keeps running underneath every review window. -->
+                        <style>
+                            .ai-rq-item { display: flex; align-items: center; gap: 5px; padding: 3px 0; border-top: 1px solid rgba(148,163,184,0.18); }
+                            #ai-notif-list > .ai-rq-item:first-child { border-top: none; }
+                            .ai-rq-btn { flex-shrink: 0; border: none; background: var(--primary-color); color: #fff; border-radius: 3px; font-size: 9px; font-weight: 700; padding: 3px 6px; cursor: pointer; }
+                            .ai-rq-btn:hover { filter: brightness(1.15); }
+                            .ai-rq-tool { background: transparent; border: 1px solid rgba(148,163,184,0.4); color: var(--text-primary); border-radius: 3px; font-size: 9px; padding: 0 5px; cursor: pointer; line-height: 14px; }
+                            #ai-notif-box .rq-extra { max-height: 0; overflow: hidden; opacity: 0; transition: max-height .28s ease, opacity .2s ease; }
+                            #ai-notif-box:hover .rq-extra,
+                            #ai-notif-box:focus-within .rq-extra { max-height: 320px; overflow-y: auto; opacity: 1; }
+                            #ai-notif-box .rq-more-hint { text-align: center; font-size: 8px; line-height: 1; color: var(--warning-color); opacity: .8; margin-top: 3px; user-select: none; transition: opacity .2s ease; }
+                            #ai-notif-box:hover .rq-more-hint,
+                            #ai-notif-box:focus-within .rq-more-hint { opacity: 0; }
+                        </style>
+                        <div class="status-box" id="ai-notif-box" tabindex="0" style="padding: 5px; display: flex; flex-direction: column; min-height: 0; border: 1px solid rgba(245,158,11,0.55);">
+                            <div style="display: flex; align-items: center; gap: 4px; font-size: 9px; color: var(--text-secondary); margin-bottom: 3px;">
+                                <span style="white-space:nowrap; font-weight: 700; color: var(--text-primary);">🔔 <span data-i18n="ai_review_title">Review</span></span>
+                                <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_ai_notif">Frames the model was unsure about and notes from the AI watch. Decide each frame (OK / Grade B / Reject) or fix its boxes; rate notes 👍 / 👎. MVE learns from your answers. The number is how many are waiting for you.</span></span>
+                                <span id="ai-review-pending" data-i18n-title="ai_review_waiting" title="Waiting for you" style="display:none; background: var(--warning-color); color: #1e293b; border-radius: 8px; padding: 0 6px; font-size: 9px; font-weight: 800; line-height: 14px;">0</span>
+                                <span style="flex: 1;"></span>
+                                <button type="button" class="ai-rq-tool" onclick="aiNotifRun(false)" id="ai-notif-run" data-i18n-title="ai_tool_check" title="Check the line now">⟳</button>
+                                <button type="button" class="ai-rq-tool" onclick="aiNotifRun(true)" id="ai-notif-review" data-i18n-title="ai_tool_ai" title="Ask the AI to review the line now" style="background: linear-gradient(135deg,#8b5cf6,#6d28d9); border: none; color: #fff;">🤖</button>
+                                <button type="button" class="ai-rq-tool" onclick="aiNotifReadAll()" data-i18n-title="ai_tool_read_all" title="Mark all notes as read">✓✓</button>
+                            </div>
+                            <div id="ai-review-stats" style="font-size: 8px; color: var(--text-secondary); margin-bottom: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;"></div>
+                            <div id="ai-review-saved" style="display: none; font-size: 9px; color: #d1fae5; background: rgba(16,185,129,0.15); border: 1px solid rgba(16,185,129,0.55); border-radius: 3px; padding: 2px 5px; margin-bottom: 3px;"></div>
+                            <div id="ai-notif-list" style="display: flex; flex-direction: column; font-size: 9px; color: var(--text-primary);">
+                                <div style="color: var(--text-secondary); font-size: 9px;">...</div>
+                            </div>
+                            <!-- Rolls down on hover / keyboard focus: the rest of the items + what the AI has learned -->
+                            <div class="rq-extra" style="font-size: 9px; color: var(--text-primary);">
+                                <div id="ai-notif-more-list" style="display: flex; flex-direction: column;"></div>
+                                <div id="ai-notif-learn" style="font-size: 8px; color: var(--text-secondary); padding-top: 3px; border-top: 1px solid rgba(148,163,184,0.18);"></div>
+                            </div>
+                            <div class="rq-more-hint" id="ai-notif-more-hint"></div>
                         </div>
 
                         <!-- Serial Data Grid — 4.0.303: compact by default (Encoder, Length,
@@ -130,15 +266,11 @@
                             .metrics-collapsible:focus-within .metrics-more-hint { opacity: 0; }
                         </style>
                         <div class="status-box metrics-collapsible" tabindex="0" title="Hover for all metrics" style="padding: 5px; font-variant-numeric: tabular-nums;">
-                            <!-- Always visible: Encoder, Length, Speed, Ej NG -->
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 3px 6px;">
+                            <!-- Always visible: Encoder, Speed, Ej NG (4.0.478: Length moved next to the shipment id) -->
+                            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 3px 6px;">
                                 <div>
                                     <div style="font-size: 8px; color: var(--text-secondary);"><span data-i18n="encoder">Encoder</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_encoder">Rotary encoder position count. Tracks conveyor movement.</span></span></div>
                                     <div style="font-size: 10px; font-weight: 700; color: var(--text-primary);" id="encoder-value">-</div>
-                                </div>
-                                <div>
-                                    <div style="font-size: 8px; color: var(--text-secondary);"><span data-i18n="length">Length</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_length">Encoder counts since the current shipment began. Zero when no active shipment. Negative if the belt is reversing.</span></span></div>
-                                    <div style="font-size: 10px; font-weight: 700; color: var(--text-primary);" id="length-value">-</div>
                                 </div>
                                 <div>
                                     <div style="font-size: 8px; color: var(--text-secondary);"><span data-i18n="speed">Speed</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_speed">Production speed in pulses per minute (PPM).</span></span></div>
@@ -212,91 +344,6 @@
                                 </div>
                             </div>
                             <div class="metrics-more-hint">⋯</div>
-                        </div>
-
-                        <!-- Live Inference Stats -->
-                        <div class="status-box" style="padding: 5px;">
-                            <!-- 3.25.0 — inline dropdown pickers so the operator can switch capture
-                                 state + inference pipeline directly from the Dashboard, without
-                                 jumping to Cameras / Inference tabs. -->
-                            <!-- 3.25.9 — flex-wrap:nowrap on the Capture row + flex:1 on the select keeps the AI ? button on the SAME LINE as the picker, even when the dashboard column is narrow. -->
-                            <div style="font-size: 9px; color: var(--text-secondary); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;">
-                                <strong style="flex-shrink:0;"><span data-i18n="capture">Capture</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_capture">Current capture state. Pick from the dropdown to switch — runs the active state's phases.</span></span>:</strong>
-                                <select id="dashboard-state-picker" onchange="dashboardActivateState(this.value)" style="background: rgba(15,23,42,0.6); color: var(--primary-color); border: 1px solid rgba(51,65,85,0.6); border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 700; cursor: pointer; flex: 1 1 0; min-width: 0;">
-                                    <option value="" id="dashboard-state-placeholder">…</option>
-                                </select>
-                                <!-- 3.25.3 — AI auto-pick capture state -->
-                                <button onclick="askAiRecommendState()" id="dashboard-state-ai-btn" title="Don't know which state to pick? Ask the AI to recommend one based on the line's current activity + your product." style="background:linear-gradient(135deg,#10b981,#047857); color:#fff; border:none; padding:2px 7px; cursor:pointer; font-size:11px; border-radius:3px; font-weight:600; flex-shrink:0;">?</button>
-                                <!-- Hidden span kept so any legacy reader still finds inference-state-name -->
-                                <span id="inference-state-name" style="display:none;"></span>
-                                <span id="capture-heartbeat" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success-color); margin-left: 4px; opacity: 0;"></span>
-                            </div>
-                            <!-- 4.0.313 — Inference row: flex-wrap:nowrap + flex:1 select + shrink-0 label/? so it
-                                 stays on ONE line, matching the Capture row. -->
-                            <div style="font-size: 9px; color: var(--text-secondary); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; flex-wrap: nowrap;">
-                                <strong style="flex-shrink:0;"><span data-i18n="inference">Inference</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inference">Active inference pipeline (YOLO, math, gradio combos). Pick from the dropdown to switch.</span></span>:</strong>
-                                <select id="dashboard-pipeline-picker" onchange="dashboardActivatePipeline(this.value)" style="background: rgba(15,23,42,0.6); color: var(--primary-color); border: 1px solid rgba(51,65,85,0.6); border-radius: 3px; padding: 2px 6px; font-size: 11px; font-weight: 700; cursor: pointer; flex: 1 1 0; min-width: 0;">
-                                    <option value="" id="dashboard-pipeline-placeholder">…</option>
-                                </select>
-                                <!-- 4.0.313 — AI recommend-pipeline button (mirrors the Capture ?), uses the general mveAi() helper. -->
-                                <button onclick="askAiRecommendPipeline()" id="dashboard-pipeline-ai-btn" title="Not sure which inference pipeline to use? Ask the AI to recommend one for the current line + product." style="background:linear-gradient(135deg,#10b981,#047857); color:#fff; border:none; padding:2px 7px; cursor:pointer; font-size:11px; border-radius:3px; font-weight:600; flex-shrink:0;">?</button>
-                                <span id="inference-service-name" style="display:none;"></span>
-                                <span id="inference-heartbeat" style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success-color); margin-left: 4px; opacity: 0;"></span>
-                                <span id="gradio-restart-warning" style="display: none; color: var(--danger-color); font-weight: bold;"> ⚠️</span>
-                            </div>
-                            <!-- 4.0.313 — AI pipeline recommendation panel (hidden until ? clicked). -->
-                            <div id="pipeline-ai-panel" style="display:none; margin-top:6px; padding:6px 8px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.35); border-radius:4px; font-size:11px; line-height:1.45;">
-                                <div id="pipeline-ai-content" style="color:#d1fae5;"></div>
-                            </div>
-                            <!-- 3.25.3 — AI capture-state recommendation panel (hidden until 🤖 ? is clicked) -->
-                            <div id="state-ai-panel" style="display:none; margin-top:6px; padding:6px 8px; background:rgba(16,185,129,0.08); border:1px solid rgba(16,185,129,0.35); border-radius:4px; font-size:11px; line-height:1.45;">
-                                <div id="state-ai-content" style="color:#d1fae5;"></div>
-                                <div id="state-ai-actions" style="display:none; margin-top:4px; gap:4px; flex-direction:row;">
-                                    <button onclick="applyAiRecommendedState()" id="state-ai-apply" data-i18n-prefix="✓ " data-i18n="apply" style="background:var(--primary-color); color:#fff; border:none; padding:2px 8px; cursor:pointer; font-size:10px; border-radius:3px; font-weight:600;">✓ Apply</button>
-                                    <button onclick="document.getElementById('state-ai-panel').style.display='none'" style="background:transparent; color:var(--text-secondary); border:1px solid rgba(51,65,85,0.6); padding:1px 7px; cursor:pointer; font-size:10px; border-radius:3px;">✗</button>
-                                </div>
-                            </div>
-                            <!-- 4.0.2 — pin colour on the latency/FPS row to var(--text-primary) so the strong/inherit chain can't drift to black. -->
-                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 9px; color: var(--text-primary);">
-                                <div><span data-i18n="latency">Latency</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_latency">Time to process one frame through the inference model (ms).</span></span>: <strong id="inference-time-value" style="color: var(--text-primary);">...</strong></div>
-                                <div><span data-i18n="inf_fps">Inf</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inf_fps">Inference frames per second — how fast the model processes.</span></span>: <strong id="inference-fps-value" style="color: var(--text-primary);">...</strong></div>
-                                <div><span data-i18n="cap_fps">Cap</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_cap_fps">Capture frames per second — how fast the camera captures.</span></span>: <strong id="capture-fps-value" style="color: var(--text-primary);">...</strong>
-                                    <span id="capture-heartbeat-fps" style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--success-color); margin-left: 2px; opacity: 0;"></span>
-                                </div>
-                            </div>
-                            <!-- Queue Status Indicator -->
-                            <div id="queue-status-bar" style="margin-top: 6px; padding: 4px 8px; border-radius: 4px; font-size: 9px; font-weight: 600; display: none; flex-wrap: wrap; align-items: center; gap: 4px;">
-                                <span id="queue-icon">⚠️</span>
-                                <span id="queue-message" style="flex: 1; min-width: 0;">Queue building up</span>
-                            </div>
-                            <!-- Queue Usage Charts -->
-                            <div style="margin-top: 6px; display: flex; gap: 8px; font-size: 8px; color: var(--text-secondary);">
-                                <span style="flex: 1;"><span data-i18n="disk_queue">Disk Queue</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_disk_queue">Frames waiting to be saved to disk. High values mean disk I/O is slow.</span></span></span>
-                                <span style="flex: 1;"><span data-i18n="inf_queue">Inference Queue</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_inf_queue">Frames waiting for AI analysis. Hot (red) = urgent for ejector, Cold (blue) = historical.</span></span></span>
-                            </div>
-                            <div style="display: flex; gap: 8px;">
-                                <div style="flex: 1;">
-                                    <canvas id="disk-queue-chart" height="50" style="width: 100%; border-radius: 4px; background: rgba(0,0,0,0.2);"></canvas>
-                                </div>
-                                <div style="flex: 1;">
-                                    <canvas id="inf-queue-chart" height="50" style="width: 100%; border-radius: 4px; background: rgba(0,0,0,0.2);"></canvas>
-                                </div>
-                            </div>
-                        </div>
-
-                        <!-- System Resources -->
-                        <!-- v4.0.139 — was black on hashtgerd (light-theme + no
-                             explicit color on the CPU/RAM/Disk row). Grid now
-                             carries color:var(--text-primary) so both the
-                             labels and the sub-details inherit correctly
-                             regardless of the browser's default color. -->
-                        <div class="status-box" style="padding: 5px;">
-                            <div style="font-size: 8px; color: var(--text-secondary); margin-bottom: 3px;">💻 <span data-i18n="system">System</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_system">Live server resource usage.</span></span></div>
-                            <div style="font-size: 9px; color: var(--text-primary); display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px;">
-                                <div><span data-i18n="cpu">CPU</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_cpu">CPU usage percentage and core count.</span></span>: <strong id="system-cpu-value" style="color: var(--primary-color);">...</strong><br><span id="system-cpu-cores" style="font-size: 8px; color: var(--text-secondary);">...</span></div>
-                                <div><span data-i18n="ram">RAM</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_ram">Memory usage percentage and total available.</span></span>: <strong id="system-ram-value" style="color: var(--primary-color);">...</strong><br><span id="system-ram-details" style="font-size: 8px; color: var(--text-secondary);">...</span></div>
-                                <div><span data-i18n="disk">Disk</span> <span class="info-tooltip-sm">i<span class="info-tooltip-text" data-i18n="tip_disk">Disk usage percentage and total capacity.</span></span>: <strong id="system-disk-value" style="color: var(--primary-color);">...</strong><br><span id="system-disk-details" style="font-size: 8px; color: var(--text-secondary);">...</span></div>
-                            </div>
                         </div>
 
                     </div>
@@ -548,7 +595,7 @@
                         <div class="control-grid" style="margin-bottom: 15px;">
                             <div class="control-item">
                                 <div class="control-label" data-i18n="state_name">State Name</div>
-                                <input type="text" class="control-input" id="state-name-input" placeholder="e.g., default">
+                                <input type="text" class="control-input" id="state-name-input" placeholder="e.g., TopLight-Encoder">
                             </div>
                             <div class="control-item">
                                 <div class="control-label" data-i18n="light_status">Light Status Check</div>
@@ -574,37 +621,9 @@
                             </div>
 
                             <div id="phases-container">
-                                <!-- Phase 1 (default) - all cameras -->
-                                <div class="phase-row" id="phase-row-0" style="display: grid; grid-template-columns: 1.2fr 0.8fr 1fr 0.8fr 0.8fr auto; gap: 6px; align-items: end; margin-bottom: 8px; padding: 8px; background: rgba(30, 41, 59, 0.3); border: 1px solid rgba(51, 65, 85, 0.4); border-radius: 4px;">
-                                    <div>
-                                        <label style="font-size: 10px; color: var(--text-secondary);">Light Mode <span class="info-tooltip">i<span class="info-tooltip-text">Which lights to turn on/off during this capture phase.</span></span></label>
-                                        <select class="control-input phase-light" style="margin: 0; padding: 4px; font-size: 12px;">
-                                            <option value="U_ON_B_OFF" selected>U On, B Off</option>
-                                            <option value="U_OFF_B_ON">U Off, B On</option>
-                                            <option value="U_ON_B_ON">U On, B On</option>
-                                            <option value="U_OFF_B_OFF">U Off, B Off</option>
-                                        </select>
-                                    </div>
-                                    <div>
-                                        <label style="font-size: 10px; color: var(--text-secondary);">Delay (s) <span class="info-tooltip">i<span class="info-tooltip-text">Wait time in seconds after setting lights, before capturing.</span></span></label>
-                                        <input type="number" class="control-input phase-delay" value="0.1" min="0" step="0.01" style="margin: 0; padding: 4px; font-size: 12px;">
-                                    </div>
-                                    <div>
-                                        <label style="font-size: 10px; color: var(--text-secondary);">Cameras <span class="info-tooltip">i<span class="info-tooltip-text">Comma-separated camera IDs to capture in this phase.</span></span></label>
-                                        <input type="text" class="control-input phase-cameras" value="1,2,3,4" placeholder="1,2,3,4" style="margin: 0; padding: 4px; font-size: 12px;">
-                                    </div>
-                                    <div>
-                                        <label style="font-size: 10px; color: var(--text-secondary);">Steps (-1=loop) <span class="info-tooltip">i<span class="info-tooltip-text">Capture every N encoder steps. -1 = continuous capture loop.</span></span></label>
-                                        <input type="number" class="control-input phase-steps" value="1" min="-1" step="1" style="margin: 0; padding: 4px; font-size: 12px;">
-                                    </div>
-                                    <div>
-                                        <label style="font-size: 10px; color: var(--text-secondary);">Analog (-1=off) <span class="info-tooltip">i<span class="info-tooltip-text">Analog sensor threshold. -1 = disabled. N = trigger when value >= N.</span></span></label>
-                                        <input type="number" class="control-input phase-analog" value="-1" min="-1" step="1" style="margin: 0; padding: 4px; font-size: 12px;">
-                                    </div>
-                                    <button class="camera-btn camera-btn-danger" onclick="removePhase(0)" style="padding: 4px 8px; font-size: 11px;">✕</button>
-                                </div>
+                                <!-- 4.0.474 — phase rows are built by addPhaseRow() (app-core.js) -->
                             </div>
-                            <p style="font-size: 10px; color: var(--text-secondary); margin: 8px 0 0 0;">Steps: -1=infinite loop, 1=every step, N=every N steps. Analog: -1=disabled, N=trigger when analog≥N.</p>
+                            <p style="font-size: 10px; color: var(--text-secondary); margin: 8px 0 0 0;">Steps: 1=every step, N=every N steps; Independent of step = continuous capture. Analog: trigger when analog≥N; Independent of analog = not used. All = every camera, also ones plugged in later.</p>
                         </div>
 
                         <div style="margin-top: 10px; display: flex; gap: 8px;">
@@ -670,6 +689,7 @@
                             <thead>
                                 <tr style="text-align:left; color:var(--text-secondary); border-bottom:1px solid rgba(51,65,85,0.6);">
                                     <th style="padding:6px;">●</th><th style="padding:6px;">Watcher ID</th><th style="padding:6px;">Last report</th>
+                                    <th style="padding:6px;" title="units since the last shift end — starts from 0 at every shift-end time (set below)">This shift</th>
                                     <th style="padding:6px;">Station name</th><th style="padding:6px;">Next station</th>
                                     <th style="padding:6px;" title="units per OK pulse">OK ×</th><th style="padding:6px;" title="units per NG pulse">NG ×</th><th style="padding:6px;"></th>
                                 </tr>
@@ -678,6 +698,13 @@
                         </table>
                     </div>
                     <div id="ws-status" style="font-size:12px; margin-top:6px; color:var(--text-secondary);"></div>
+
+                    <!-- 4.0.488 — the shift-end times are set in the Advanced tab -->
+                    <div style="border-top:1px solid rgba(51,65,85,0.5); margin:16px 0 10px;"></div>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:12px;">
+                        <span>⏰</span><span id="sh-now-hw" style="color:var(--text-primary);"></span>
+                        <a href="#" id="sh-goto" style="color:#60a5fa;">Change shift times (Advanced tab)</a>
+                    </div>
 
                     <!-- 4.0.418 — Line OEE: a chain of stations (by next station) is a line -->
                     <div style="border-top:1px solid rgba(51,65,85,0.5); margin:16px 0 10px;"></div>
@@ -703,7 +730,7 @@
                 </div>
                 <script>
                 (function(){
-                  let _ws = [], _rows = [], _lines = [];
+                  let _ws = [], _rows = [], _lines = [], _shift = null;   // _shift: 4.0.465 shift windows
                   const g = id => document.getElementById(id);
                   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
                   const ago = s => s == null ? 'never' : s < 60 ? s + ' s ago' : s < 3600 ? Math.round(s / 60) + ' min ago'
@@ -724,8 +751,10 @@
                       const _wd = await (await fetch('/api/watchers')).json();
                       if (_wd && _wd.error) { g('ws-status').textContent = '✗ Could not load watchers: ' + _wd.error; return; }
                       _ws = (_wd && _wd.watchers) || [];
+                      if (_wd && _wd.shift) _shift = _wd.shift;     // 4.0.465
                     }
                     catch(e){ g('ws-status').textContent = '✗ Could not load watchers: ' + e.message; return; }
+                    renderShiftBox(); fillShiftOptions(g('wl-window'));
                     const typed = _wsSnap(), shown = _wsShown;
                     render();
                     _wsShown = _wsSnap();
@@ -783,16 +812,99 @@
                     ideal_rate: 'no ideal rate set → Performance counted as 100% (set it in Charts → Machines & OEE)',
                     downtime_percent: 'the watchers send no downtime → Availability counted as 100%'
                   };
-                  async function fetchLines(hours){
-                    const d = await (await fetch('/api/watchers/lines?since_ms=' + (Date.now() - hours * 3600e3))).json();
+                  // 4.0.465 — shifts: the site's shift-end times and the current / previous shift
+                  // window. A window select value is hours, or 'shift' / 'prev_shift'.
+                  async function getShift(){
+                    const stale = _shift && _shift.current && Date.now() >= _shift.current.end_ms;   // a shift ended since
+                    if(!_shift || stale){ try { const s = await (await fetch('/api/watchers/shifts')).json(); if(s && !s.error) _shift = s; } catch(e){} }
+                    return _shift;
+                  }
+                  function fillShiftOptions(sel){
+                    if(!sel) return;
+                    const cur = _shift && _shift.current, prev = _shift && _shift.previous;
+                    [['shift', 'This shift', cur], ['prev_shift', 'Previous shift', prev]].forEach(([v, txt, w], i) => {
+                      let o = sel.querySelector('option[value="' + v + '"]');
+                      if(!o){ o = document.createElement('option'); o.value = v; sel.insertBefore(o, sel.options[i] || null); }
+                      o.textContent = txt + (w ? ' (' + w.label + ')' : ' — no shift times set');
+                      o.disabled = !w;
+                    });
+                    // shifts set → open on "This shift" until the operator picks another window
+                    if(cur && !sel.dataset.touched) sel.value = 'shift';
+                    if(!cur && (sel.value === 'shift' || sel.value === 'prev_shift')) sel.value = '8';
+                  }
+                  async function windowRange(v){
+                    if(v === 'shift' || v === 'prev_shift'){
+                      const s = await getShift(), w = s && s[v === 'shift' ? 'current' : 'previous'];
+                      if(w) return { since: w.start_ms, until: v === 'prev_shift' ? w.end_ms : 0 };
+                      v = 8;
+                    }
+                    return { since: Date.now() - (+v || 8) * 3600e3, until: 0 };
+                  }
+                  async function fetchLines(win){
+                    const r = await windowRange(win);
+                    const d = await (await fetch('/api/watchers/lines?since_ms=' + Math.round(r.since) + (r.until ? '&until_ms=' + Math.round(r.until) : ''))).json();
                     if(d && d.error) throw new Error(d.error);
                     return (d && d.lines) || [];
                   }
+                  const _tr = x => (window.mveTr || (x => x))(x);
+                  const dur = s => { const m = Math.max(1, Math.round(s / 60)); return m < 60 ? m + ' ' + _tr('min') : Math.floor(m / 60) + ' ' + _tr('h') + ' ' + (m % 60) + ' ' + _tr('min'); };
+                  document.addEventListener('mve-lang', () => { try { renderShiftBox(); } catch (e) {} });
+                  function renderShiftBox(){
+                    const box = g('sh-now'), inp = g('sh-times'), hw = g('sh-now-hw'); if(!box) return;
+                    const s = _shift || {};
+                    const ck = g('sh-clocks');
+                    if(inp && !inp.dataset.dirty && !(ck && ck.contains(document.activeElement))){ inp.value = (s.shift_times || []).join(', '); drawClocks(); }
+                    if(!s.current){
+                      box.innerHTML = '<span style="color:var(--text-secondary);">' + esc(_tr('No shift times set — the counters never start again from 0; Line OEE uses the rolling windows.')) + '</span>';
+                      if(hw) hw.textContent = _tr('No shift times set.');
+                      return;
+                    }
+                    const tz = s.tz_offset_minutes, a = Math.abs(tz);
+                    const tzTxt = tz == null ? '' : ' · ' + _tr('local time') + ' UTC' + (tz < 0 ? '−' : '+') + Math.floor(a / 60) + (a % 60 ? ':' + String(a % 60).padStart(2, '0') : '');
+                    box.innerHTML = esc(_tr('Current shift')) + ' <strong dir="ltr">' + esc(s.current.label) + '</strong> · ' + esc(_tr('started')) + ' ' + esc(dur((Date.now() - s.current.start_ms) / 1000)) + ' ' + esc(_tr('ago'))
+                      + ' · ' + esc(_tr('ends in')) + ' ' + esc(dur((s.current.end_ms - Date.now()) / 1000))
+                      + '<span style="color:var(--text-secondary);"> · ' + esc(_tr('previous shift')) + ' <bdi dir="ltr">' + esc(s.previous.label) + '</bdi>' + esc(tzTxt) + '</span>';
+                    if(hw) hw.textContent = _tr('Current shift') + ' ' + s.current.label;
+                  }
+                  // 4.0.511 — one clock field per shift end, with ✕ to remove and + to add
+                  function drawClocks(){
+                    const inp = g('sh-times'), box = g('sh-clocks'); if(!inp || !box) return;
+                    const t = inp.value.split(',').map(x => x.trim()).filter(Boolean);
+                    const X = 'background:none; border:none; color:#f87171; cursor:pointer; font-size:13px; padding:0 3px;';
+                    box.innerHTML = t.map((v, i) => '<span style="display:inline-flex; align-items:center; gap:2px; border:1px solid rgba(51,65,85,0.8); border-radius:6px; padding:1px 3px;">'
+                        + '<input type="time" data-ci="' + i + '" value="' + esc(v) + '" dir="ltr" style="background:transparent; border:none; color:var(--text-primary); font-size:13px; color-scheme:dark;">'
+                        + '<button type="button" data-cx="' + i + '" title="' + esc(_tr('Remove')) + '" style="' + X + '">✕</button></span>').join('')
+                      + '<button type="button" id="sh-add" class="control-button" style="width:auto; margin:0; padding:4px 10px;">+ ' + esc(_tr('Add a shift end')) + '</button>';
+                    if(box.dataset.wired) return;
+                    box.dataset.wired = '1';
+                    const keep = () => { inp.value = Array.from(box.querySelectorAll('[data-ci]')).map(e => e.value).filter(Boolean).join(', '); inp.dataset.dirty = '1'; };
+                    box.addEventListener('change', e => { if(e.target.dataset.ci !== undefined) keep(); });
+                    box.addEventListener('click', e => {
+                      const x = e.target.closest('[data-cx]');
+                      if(x){ x.parentNode.remove(); keep(); drawClocks(); return; }
+                      if(e.target.id === 'sh-add'){ keep(); inp.value = inp.value ? inp.value + ', 00:00' : '00:00'; inp.dataset.dirty = '1'; drawClocks();
+                        const all = box.querySelectorAll('[data-ci]'); if(all.length) all[all.length - 1].focus(); }
+                    });
+                  }
+                  async function saveShifts(){
+                    const inp = g('sh-times'), msg = g('sh-msg'); if(!inp) return;
+                    msg.style.color = 'var(--text-secondary)'; msg.textContent = 'Saving…';
+                    try {
+                      const r = await fetch('/api/watchers/shifts', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({ shift_times: inp.value })});   // 4.0.501 — the time zone is a report setting
+                      const d = await r.json().catch(() => ({}));
+                      if(!r.ok) throw new Error(d.error || ('HTTP ' + r.status));
+                      _shift = d; delete inp.dataset.dirty;
+                      msg.style.color = '#34d399';
+                      msg.textContent = (d.shift_times || []).length ? '✓ Saved — ' + d.shift_times.length + ' shift(s) a day' : '✓ Saved — no shifts';
+                      await loadStations();
+                    } catch(e){ msg.style.color = '#f87171'; msg.textContent = '✗ ' + e.message; }
+                  }
                   async function loadLines(){
                     const box = g('wl-body'); if(!box) return;
-                    const hours = +((g('wl-window') || {}).value || 8);
+                    const win = (g('wl-window') || {}).value || '8';
                     let lines;
-                    try { lines = await fetchLines(hours); }
+                    try { lines = await fetchLines(win); }
                     catch(e){ box.innerHTML = '<div style="color:#f87171; font-size:12px;">✗ Could not load line OEE: ' + esc(e.message) + '</div>'; return; }
                     _lines = lines;
                     renderLines(box, lines, true);
@@ -909,7 +1021,7 @@
                     const fresh = _ws.filter(w => !w.assigned).length;
                     g('ws-count').textContent = _ws.length + ' watcher(s)' + (fresh ? ' · ' + fresh + ' new' : '');
                     if(!_ws.length){
-                      tb.innerHTML = '<tr><td colspan="8" style="padding:12px; color:var(--text-secondary);">No watcher has sent data yet.</td></tr>';
+                      tb.innerHTML = '<tr><td colspan="9" style="padding:12px; color:var(--text-secondary);">No watcher has sent data yet.</td></tr>';
                       g('ws-flow').innerHTML = ''; return;
                     }
                     // new (not yet set up) watchers first, then by station name
@@ -928,6 +1040,8 @@
                         <td style="padding:5px;" title="${w.online ? 'online' : 'offline'} — last data ${esc(ago(w.age_sec))}">${w.online ? '🟢' : '⚪'}</td>
                         <td style="padding:5px;"><code>${esc(w.register_id)}</code><br>${badge}${camInfo}</td>
                         <td style="padding:5px; white-space:nowrap; color:var(--text-secondary);">OK ${num(w.last_quantity)} / NG ${num(w.last_defect)}<br><span style="font-size:11px;">${esc(ago(w.age_sec))}</span></td>
+                        <td style="padding:5px; white-space:nowrap;">${w.shift_ok == null ? '<span style="color:var(--text-secondary);" title="Set the shift-end times below">—</span>'
+                          : 'OK <strong>' + num(w.shift_ok) + '</strong> / NG <span style="color:#fbbf24;">' + num(w.shift_ng) + '</span>'}</td>
                         <td style="padding:5px;"><input id="ws-name-${i}" class="control-input" dir="auto" style="${inputCss} min-width:140px;" placeholder="any name" value="${esc(w.station || '')}">${inLine}</td>
                         <td style="padding:5px;"><select id="ws-next-${i}" class="control-input" style="${inputCss} min-width:150px;">${opts}</select></td>
                         <td style="padding:5px;"><input id="ws-okf-${i}" type="number" min="0" step="any" class="control-input" style="${inputCss} width:80px;" value="${esc(w.ok_factor)}"></td>
@@ -998,15 +1112,26 @@
                     const ca = g('ws-cam-add'); if(ca) ca.addEventListener('click', () => openCamForm(null));
                     const cs = g('ws-cam-save'); if(cs) cs.addEventListener('click', saveCam);
                     const cx = g('ws-cam-cancel'); if(cx) cx.addEventListener('click', () => { g('ws-cam-form').style.display = 'none'; });
-                    const wn = g('wl-window'); if(wn) wn.addEventListener('change', loadLines);
+                    const wn = g('wl-window'); if(wn) wn.addEventListener('change', () => { wn.dataset.touched = '1'; loadLines(); });
+                    const ss = g('sh-save'); if(ss) ss.addEventListener('click', saveShifts);
+                    drawClocks();
                     document.querySelectorAll('.tab-button').forEach(b => {
                       if((b.getAttribute('onclick') || '').indexOf("'hardware'") >= 0) b.addEventListener('click', () => setTimeout(loadStations, 60));
                     });
                     if ((localStorage.getItem('selectedTab') || '') === 'hardware') setTimeout(loadStations, 1200);   // 4.0.461
+                    // 4.0.488 — the shift box lives in the Advanced tab
+                    const showShift = async () => { await getShift(); renderShiftBox(); };
+                    document.querySelectorAll('.tab-button').forEach(b => {
+                      if((b.getAttribute('onclick') || '').indexOf("'advanced'") >= 0) b.addEventListener('click', () => setTimeout(showShift, 60));
+                    });
+                    if ((localStorage.getItem('selectedTab') || '') === 'advanced') setTimeout(showShift, 1200);
+                    const go = g('sh-goto'); if(go) go.addEventListener('click', e => { e.preventDefault();
+                      const t = document.querySelector(".tab-button[onclick=\"switchTab('advanced')\"]"); if(t) t.click();
+                      setTimeout(() => { const x = g('shift-section'); if(x) x.scrollIntoView({block:'start'}); }, 150); });
                   }
                   if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', _wire); else _wire();
                   window.loadWatcherStations = loadStations;
-                  window.mveLineReport = { fetchLines, renderLines };     // 4.0.420 — Charts tab
+                  window.mveLineReport = { fetchLines, renderLines, getShift, fillShiftOptions };     // 4.0.420 — Charts tab (4.0.465 + shifts)
                 })();
                 </script>
 
@@ -1435,7 +1560,7 @@
                  proxy with no CORS; a JS error inside it can't take down the
                  dashboard the operator runs the line from. -->
             <div id="tab-knowledge" class="tab-content">
-                <iframe src="/static/knowledge.html?v=4.0.464"
+                <iframe src="/static/knowledge.html?v=4.0.513"
                         style="width:100%; height:calc(100vh - 120px); min-height:400px; border:0;"
                         title="Knowledge"></iframe>
             </div>
@@ -1815,8 +1940,16 @@
                         (change only the device URL) and it will appear here alongside the MVE line.
                     </div>
                     <div id="watcher-body" style="display:none;">
+                        <!-- 4.0.488 — per record / accumulated-per-shift switch -->
+                        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:8px;">
+                            <button type="button" data-wmode="raw" style="padding:5px 11px; border-radius:6px; cursor:pointer; font-size:12px;">Per record</button>
+                            <button type="button" data-wmode="cum" style="padding:5px 11px; border-radius:6px; cursor:pointer; font-size:12px;">Accumulated per shift</button>
+                            <button type="button" data-wmode="oee" style="padding:5px 11px; border-radius:6px; cursor:pointer; font-size:12px;">OEE per shift</button>
+                            <span id="watcher-mode-note" style="font-size:11px; color:var(--text-secondary);"></span>
+                        </div>
                         <div style="min-height:300px;"><canvas id="watcher-metrics-chart"></canvas></div>
                         <div style="font-size:11px; color:var(--text-secondary); margin-top:6px;">Output (OK count) over time per source. Click a row above to hide/show its line.</div>
+                        <div id="oee-shifts" style="display:none; margin-top:12px; overflow-x:auto;"></div>
                         <!-- Registration / settings -->
                         <details style="margin-top:12px;">
                             <summary style="cursor:pointer; color:var(--text-secondary); font-size:13px;">⚙ Machine registration &amp; OEE settings</summary>
@@ -1856,12 +1989,15 @@
                       async function loadLineReports(){
                         const box = document.getElementById('cl-body'), R = window.mveLineReport;
                         if(!box || !R) return;
-                        const hours = +((document.getElementById('cl-window') || {}).value || 8);
-                        try { R.renderLines(box, await R.fetchLines(hours), false); }
+                        const sel = document.getElementById('cl-window');
+                        try {
+                          if(R.getShift){ await R.getShift(); R.fillShiftOptions(sel); }   // 4.0.465 — This / Previous shift
+                          R.renderLines(box, await R.fetchLines((sel || {}).value || '8'), false);
+                        }
                         catch(e){ box.textContent = '✗ Could not load the line reports: ' + e.message; }
                       }
                       function _wire(){
-                        const w = document.getElementById('cl-window'); if(w) w.addEventListener('change', loadLineReports);
+                        const w = document.getElementById('cl-window'); if(w) w.addEventListener('change', () => { w.dataset.touched = '1'; loadLineReports(); });
                         const r = document.getElementById('cl-refresh'); if(r) r.addEventListener('click', loadLineReports);
                         document.querySelectorAll('.tab-button').forEach(b => {
                           if((b.getAttribute('onclick') || '').indexOf("'grafana'") >= 0) b.addEventListener('click', () => setTimeout(loadLineReports, 80));
@@ -1885,7 +2021,7 @@
 
             </div>
             <script src="/static/js/chart.umd.min.js"></script>
-            <script src="/static/js/charts.js?v=4.0.464"></script>
+            <script src="/static/js/charts.js?v=4.0.513"></script>
             <script>
             /* 4.0.360 — Machines (Watcher Jet) chart. Self-contained; uses global Chart
                (chart.umd, loaded just above). On-demand only (load + tab-open + manual
@@ -1905,8 +2041,101 @@
               const _yr = new Date().getFullYear();
               function _mveTs(t){ try { const [md,hm]=t.split(' '); return Date.parse(_yr+'-'+md+'T'+hm); } catch(e){ return null; } }
 
+              // 4.0.488 — accumulated output per shift: a running total of the OK counts that
+              // starts from 0 at every shift end. No shift times set → starts at midnight.
+              let _mode = 'raw', _shiftCfg = null;
+              let _oeeRows = [];
+              try { const m0 = localStorage.getItem('watcherChartMode'); if(m0 === 'cum' || m0 === 'oee') _mode = m0; } catch(e){}
+              const DAY = 24 * 3600e3, SHOW_PTS = 1500;
+              async function _loadShiftCfg(){
+                try { const r = await fetch('/api/watchers/shifts'); const d = r.ok ? await r.json() : null; _shiftCfg = (d && !d.error) ? d : null; }
+                catch(e){ _shiftCfg = null; }
+              }
+              const _hasShifts = () => !!(_shiftCfg && (_shiftCfg.shift_times||[]).length);
+              // every shift start from 48 h ago until now, in epoch ms
+              function _bounds(now){
+                const set = _hasShifts(), times = set ? _shiftCfg.shift_times : ['00:00'];
+                const off = ((set && _shiftCfg.tz_offset_minutes != null) ? _shiftCfg.tz_offset_minutes : -new Date(now).getTimezoneOffset()) * 60e3;
+                const day0 = Math.floor((now + off) / DAY) * DAY, out = [];
+                for(let k = -3; k <= 1; k++) for(const t of times){
+                  const q = t.split(':'); out.push(day0 + k * DAY + (+q[0]) * 3600e3 + (+q[1]) * 60e3 - off);
+                }
+                return out.filter(b => b <= now).sort((a, b) => a - b);
+              }
+              // the shift that was running 24 h ago, so the first total drawn is a whole shift
+              function _firstStart(now){ const b = _bounds(now).filter(x => x <= now - DAY); return b.length ? b[b.length-1] : now - DAY; }
+              function _accumulate(points, now, whole){
+                const all = _bounds(now), from = _firstStart(now);
+                let bs = all.filter(b => b >= from);
+                if(!whole) bs = bs.filter(b => b >= now - DAY);          // source holds 24 h only
+                const out = [];
+                bs.forEach((b, i) => {
+                  const end = i + 1 < bs.length ? bs[i+1] : now + 1;
+                  const seg = points.filter(p => p.x >= b && p.x < end);
+                  if(!seg.length) return;
+                  let sum = 0; const run = [{x:b, y:0}];
+                  const step = Math.max(1, Math.ceil(seg.length / (SHOW_PTS / bs.length)));
+                  seg.forEach((p, j) => { if(p.y > 0) sum += p.y; if(j % step === 0 || j === seg.length - 1) run.push({x:p.x, y:Math.round(sum * 100) / 100}); });
+                  if(out.length) out.push({x:b, y:null});                // break the line at the shift end
+                  run.forEach(p => out.push(p));
+                });
+                return out;
+              }
+              function _seriesOf(s){
+                const now = Date.now();
+                if(_mode === 'oee'){                                      // stored OEE so far in each shift
+                  const kind = s.kind === 'line' ? 'line' : 'station', id = s.kind === 'line' ? s.id.slice(5) : s.id;
+                  if(s.kind === 'mve') return [];
+                  const rows = _oeeRows.filter(r => !r.final && r.kind === kind && r.id === id && r.oee != null && r.ts_ms >= _firstStart(now));
+                  const out = []; let prev = null;
+                  rows.forEach(r => { if(prev != null && prev !== r.shift_start_ms) out.push({x:r.shift_start_ms, y:null}); prev = r.shift_start_ms; out.push({x:r.ts_ms, y:Math.round(r.oee * 1000) / 10}); });
+                  return out;
+                }
+                return _mode === 'cum' ? _accumulate(s.acc || s.points, now, !!s.acc) : s.points.filter(p => p.x >= now - DAY);
+              }
+              function _renderMode(){
+                document.querySelectorAll('[data-wmode]').forEach(b => {
+                  const on = b.getAttribute('data-wmode') === _mode;
+                  b.setAttribute('aria-pressed', on ? 'true' : 'false');
+                  b.style.background = on ? 'rgba(59,130,246,0.3)' : 'rgba(15,23,42,0.6)';
+                  b.style.color = on ? '#bfdbfe' : 'var(--text-secondary)';
+                  b.style.border = '1px solid ' + (on ? 'rgba(59,130,246,0.7)' : 'rgba(51,65,85,0.8)');
+                });
+                const n = g('watcher-mode-note'); if(!n) return;
+                _renderOeeShifts();
+                if(_mode === 'oee'){ n.textContent = _hasShifts() ? 'OEE so far in each shift, stored every 5 minutes. Set an ideal rate per machine for a real Performance.' : 'No shift times set, so no OEE is stored. Set them in the Advanced tab.'; return; }
+                if(_mode !== 'cum'){ n.textContent = ''; return; }
+                n.textContent = (_hasShifts() ? 'Starts from 0 at every shift end: ' + _shiftCfg.shift_times.join(', ')
+                    : 'No shift times set, so it starts from 0 at midnight. Set them in the Advanced tab.');
+              }
+              // finished shifts: one row per shift and line
+              function _renderOeeShifts(){
+                const box = g('oee-shifts'); if(!box) return;
+                box.style.display = _mode === 'oee' ? 'block' : 'none';
+                if(_mode !== 'oee') return;
+                const off = (_shiftCfg && _shiftCfg.tz_offset_minutes != null ? _shiftCfg.tz_offset_minutes : -new Date().getTimezoneOffset()) * 60e3;
+                const f = ms => new Date(ms + off).toISOString(), pc = v => v == null ? '—' : (Math.round(v * 1000) / 10) + '%';
+                const rows = _oeeRows.filter(r => r.final && r.kind === 'line').sort((a, b) => b.shift_start_ms - a.shift_start_ms || String(a.name).localeCompare(String(b.name)));
+                if(!rows.length){ box.innerHTML = '<div style="font-size:12px; color:var(--text-secondary);">No finished shift stored yet. The first one appears a few minutes after a shift ends.</div>'; return; }
+                const td = (v, al) => '<td style="padding:4px 10px; text-align:' + (al || 'right') + ';">' + v + '</td>';
+                box.innerHTML = '<table style="border-collapse:collapse; font-size:12px; color:var(--text-primary); min-width:560px;"><thead><tr style="color:var(--text-secondary);">'
+                  + ['Shift','Line'].map(h => '<th style="padding:4px 10px; text-align:start;">' + h + '</th>').join('') + ['OK','NG','A','P','Q','OEE'].map(h => '<th style="padding:4px 10px; text-align:right;">' + h + '</th>').join('') + '</tr></thead><tbody>'
+                  + rows.slice(0, 200).map(r => '<tr style="border-top:1px solid rgba(51,65,85,0.5);">' + td('<bdi dir="ltr">' + f(r.shift_start_ms).slice(0, 10) + ' ' + f(r.shift_start_ms).slice(11, 16) + '–' + f(r.shift_end_ms).slice(11, 16) + '</bdi>', 'start') + td('<bdi>' + _esc(r.name) + '</bdi>', 'start')
+                    + td(Math.round(r.ok || 0).toLocaleString()) + td(Math.round(r.ng || 0).toLocaleString()) + td(pc(r.availability)) + td(pc(r.performance)) + td(pc(r.quality)) + td('<strong>' + pc(r.oee) + '</strong>') + '</tr>').join('') + '</tbody></table>';
+              }
+              function _setMode(m){
+                _mode = (m === 'cum' || m === 'oee') ? m : 'raw';
+                try { localStorage.setItem('watcherChartMode', _mode); } catch(e){}
+                _renderMode(); _renderChart();
+              }
+              document.querySelectorAll('[data-wmode]').forEach(b => b.addEventListener('click', () => _setMode(b.getAttribute('data-wmode'))));
+
               async function loadWatchers(){
                 const srcs = [];
+                await _loadShiftCfg();
+                _oeeRows = [];
+                try { const r = await fetch('/api/watchers/oee_history?kind=line&final=1&since_ms=' + (Date.now() - 30 * DAY)); if(r.ok) _oeeRows = (await r.json()).rows || []; } catch(e){}
+                try { const r = await fetch('/api/watchers/oee_history?final=0&since_ms=' + Math.round(_firstStart(Date.now()))); if(r.ok) _oeeRows = _oeeRows.concat((await r.json()).rows || []); } catch(e){}
                 // MVE line as a source
                 try {
                   const d = await (await fetch('/api/production_stats?window=24h')).json();
@@ -1925,7 +2154,10 @@
                   const _since = Date.now() - 24 * 3600e3;
                   try { oee = await (await fetch('/api/watchers/oee?register_id='+encodeURIComponent(w.register_id)+'&since_ms='+_since)).json(); } catch(e){}
                   try { mt  = await (await fetch('/api/watchers/metrics?register_id='+encodeURIComponent(w.register_id)+'&limit=2000&since_ms='+_since)).json(); } catch(e){}
-                  srcs.push({ id:w.register_id, name:(w.name||w.register_id), kind:'watcher', reg:w, online:w.online,
+                  // 4.0.489 — one total per minute, back to the start of the shift that was running 24 h ago
+                  let acc=null;
+                  try { acc = await (await fetch('/api/watchers/minute_totals?register_id='+encodeURIComponent(w.register_id)+'&since_ms='+Math.round(_firstStart(Date.now())))).json(); } catch(e){}
+                  srcs.push({ id:w.register_id, name:(w.name||w.register_id), kind:'watcher', reg:w, online:w.online, acc:((acc&&acc.points)||[]).map(p=>({x:p[0], y:p[1]})),
                     oee:(oee&&oee.oee!=null)?oee.oee*100:null,
                     availability:(oee&&oee.availability!=null)?oee.availability*100:null,
                     performance:(oee&&oee.performance!=null)?oee.performance*100:null,
@@ -1942,13 +2174,13 @@
                     srcs.push({ id:'line:'+l.terminal, name:'Line: '+l.name, kind:'line',
                       oee:(l.oee!=null)?l.oee*100:null, availability:l.availability*100,
                       performance:l.performance*100, quality:(l.quality!=null)?l.quality*100:null,
-                      points:(last&&last.points)||[] });
+                      points:(last&&last.points)||[], acc:(last&&last.acc)||[] });
                   }
                 } catch(e){}
                 _sources = srcs;
                 if(g('watcher-empty')) g('watcher-empty').style.display = list.length ? 'none' : 'block';
                 if(g('watcher-body'))  g('watcher-body').style.display  = 'block';
-                _renderLegend(); _renderChart(); _fillTargets();
+                _renderLegend(); _renderMode(); _renderChart(); _fillTargets();
               }
 
               function _renderLegend(){
@@ -1966,23 +2198,53 @@
                     </div>`;
                 }).join('');
                 box.querySelectorAll('[data-src]').forEach(el=>{
-                  el.addEventListener('click', ()=>{ const id=decodeURIComponent(el.getAttribute('data-src')); _hidden[id]=!_hidden[id]; _renderLegend(); _applyHidden(); });
+                  el.addEventListener('click', ()=>{ const id=decodeURIComponent(el.getAttribute('data-src')); _hidden[id]=!_hidden[id]; _renderLegend(); _renderMode(); _applyHidden(); });
                 });
               }
 
+              // 4.0.488 — shift lane under the time axis (like the shipment lane): one bar per
+              // shift with its hours, and a dashed line at every shift change
+              const _shiftLane = { id:'shiftLane', afterDraw(ch){
+                const a = ch.chartArea, x = ch.scales.x; if(!a || !x || !isFinite(x.min) || !isFinite(x.max)) return;
+                const now = Date.now(), bs = _bounds(now), c = ch.ctx, top = ch.height - 24, h = 18;
+                const times = _hasShifts() ? _shiftCfg.shift_times : ['00:00'];
+                const off = ((_hasShifts() && _shiftCfg.tz_offset_minutes != null) ? _shiftCfg.tz_offset_minutes : -new Date(now).getTimezoneOffset()) * 60e3;
+                const hm = ms => new Date(ms + off).toISOString().slice(11, 16);
+                const last = bs[bs.length-1];
+                let next = last + DAY;                                   // end of the running shift
+                for(const t of times){ const q = t.split(':'); let e = Math.floor((last + off) / DAY) * DAY + (+q[0]) * 3600e3 + (+q[1]) * 60e3 - off; if(e <= last) e += DAY; if(e < next) next = e; }
+                const FILL = ['rgba(59,130,246,0.30)','rgba(16,185,129,0.30)','rgba(245,158,11,0.30)','rgba(168,85,247,0.30)'];
+                const ids = times.slice().sort();
+                c.save(); c.font = '11px sans-serif'; c.textBaseline = 'middle'; c.textAlign = 'center';
+                bs.forEach((b, i) => {
+                  const e = i + 1 < bs.length ? bs[i+1] : next;
+                  const l = Math.max(a.left, x.getPixelForValue(b)), r = Math.min(a.right, x.getPixelForValue(e));
+                  if(r - l < 2) return;
+                  c.fillStyle = FILL[Math.max(0, ids.indexOf(hm(b))) % FILL.length]; c.fillRect(l + 1, top, r - l - 2, h);
+                  const txt = hm(b) + '–' + hm(e) + (e === next ? ' (now)' : '');
+                  c.fillStyle = '#e2e8f0';
+                  if(c.measureText(txt).width < r - l - 8) c.fillText(txt, (l + r) / 2, top + h / 2);
+                  else if(c.measureText(hm(b)).width < r - l - 6) c.fillText(hm(b), (l + r) / 2, top + h / 2);
+                  const px = x.getPixelForValue(b);
+                  if(px >= a.left && px <= a.right){ c.strokeStyle = 'rgba(148,163,184,0.55)'; c.setLineDash([4, 4]); c.beginPath(); c.moveTo(px, a.top); c.lineTo(px, a.bottom); c.stroke(); c.setLineDash([]); }
+                });
+                c.restore();
+              } };
+
               function _renderChart(){
                 const ctx = g('watcher-metrics-chart'); if(!ctx) return;
-                const ds = _sources.map((s,i)=>({ label:s.name, data:s.points, borderColor:COLORS[i%COLORS.length],
-                  backgroundColor:'transparent', tension:0.25, pointRadius:0, spanGaps:true, hidden:!!_hidden[s.id], borderWidth:2 }));
+                const ds = _sources.map((s,i)=>({ label:s.name, data:_seriesOf(s), borderColor:COLORS[i%COLORS.length],
+                  backgroundColor:'transparent', tension:(_mode==='raw'?0.25:0), pointRadius:0, spanGaps:(_mode==='raw'), hidden:!!_hidden[s.id], borderWidth:2 }));
                 if(_wChart) _wChart.destroy();
                 _wChart = new Chart(ctx.getContext('2d'), {
-                  type:'line', data:{datasets:ds},
+                  type:'line', data:{datasets:ds}, plugins:[_shiftLane],
                   options:{ responsive:true, maintainAspectRatio:false, animation:false, parsing:false,
+                    layout:{padding:{bottom:28}},
                     interaction:{mode:'nearest', intersect:false},
                     plugins:{legend:{display:false}, tooltip:{callbacks:{title:(it)=> it.length?_hhmm(it[0].parsed.x):''}}},
                     scales:{
-                      x:{type:'linear', ticks:{color:'#94a3b8', maxTicksLimit:10, callback:v=>_hhmm(v)}, grid:{color:'rgba(148,163,184,0.1)'}},
-                      y:{title:{display:true, text:'Output (OK count)', color:'#94a3b8'}, ticks:{color:'#94a3b8'}, grid:{color:'rgba(148,163,184,0.1)'}}
+                      x:{type:'linear', min:(_mode==='raw'?Date.now()-DAY:_firstStart(Date.now())), max:Date.now(), ticks:{color:'#94a3b8', maxTicksLimit:10, callback:v=>_hhmm(v)}, grid:{color:'rgba(148,163,184,0.1)'}},
+                      y:{beginAtZero:(_mode==='cum'), title:{display:true, text:(_mode==='cum'?'Output so far this shift (OK count)':_mode==='oee'?'OEE so far this shift (%)':'Output (OK count)'), color:'#94a3b8'}, ticks:{color:'#94a3b8'}, grid:{color:'rgba(148,163,184,0.1)'}}
                     } }
                 });
               }
@@ -2680,41 +2942,7 @@ MVE_SUPPORT_SITE=&lt;site&gt;</pre>
 
                 </div>
 
-                <!-- v4.0.140 — Encoder Calibration is now fully decoupled from
-                     "meter". Operator picks ANY unit name (Meter, Batch, Cubic
-                     Meter, mm, tile, piece, …) and says how many encoder
-                     pulses accumulate for ONE of those units. Every length
-                     display in the UI (dashboard tile, quality strip, score
-                     chart, camera×length axis) uses that label + conversion. -->
-                <div class="control-section">
-                    <h3>📏 <span data-i18n="encoder_calibration">Encoder Calibration</span></h3>
-                    <div style="background: rgba(30, 41, 59, 0.4); border: 1px solid rgba(51, 65, 85, 0.6); border-radius: 4px; padding: 12px; margin-bottom: 15px; font-size: 12px; color: var(--text-secondary);">
-                        Tell the system what unit your line counts in and how many encoder pulses equal <b>1</b> of them. Every length display in the UI — dashboard tile, quality strip, Score-per-shipment chart, Camera × Length axis — uses this pair.
-                        <br><br>
-                        <b>Examples:</b>
-                        <br>&nbsp;• Fabric line: <code style="background:rgba(15,23,42,0.6); padding:1px 4px; border-radius:3px;">Meter</code>, 1000 pulses per 1 Meter → dashboard shows "12.3 Meter"
-                        <br>&nbsp;• Roll-batch line: <code style="background:rgba(15,23,42,0.6); padding:1px 4px; border-radius:3px;">Batch</code>, 50000 pulses per 1 Batch → dashboard shows "0.2 Batch"
-                        <br>&nbsp;• Glass line: <code style="background:rgba(15,23,42,0.6); padding:1px 4px; border-radius:3px;">Cubic Meter</code>, 300 pulses per 1 Cubic Meter
-                        <br><br>Leave the pulses field blank/0 if you just want raw counts with your custom label.
-                    </div>
-                    <div class="control-grid">
-                        <div class="control-item">
-                            <div class="control-label" data-i18n="adv_unit_name">Unit name</div>
-                            <input type="text" class="control-input" id="encoder-unit-input" value="encoder_unit"
-                                   placeholder="Meter, Batch, Cubic Meter, tile, piece, …"
-                                   oninput="window._refreshEncoderUnitLabels && window._refreshEncoderUnitLabels()">
-                            <button class="control-button" onclick="saveEncoderCalibration()" style="background:var(--primary-color); color:white;" data-i18n="save">Save</button>
-                            <div id="encoder-unit-response" class="control-response"></div>
-                        </div>
-                        <div class="control-item">
-                            <div class="control-label">Encoder pulses per 1 <span data-encoder-unit-echo>unit</span> (optional)</div>
-                            <!-- v4.0.140 — id renamed from encoder-units-per-meter-input.
-                                 app-core.js accepts either id for one release. -->
-                            <input type="number" class="control-input" id="encoder-units-per-unit-input" min="0" step="0.001" placeholder="0 = unknown">
-                            <div style="font-size:11px; color:var(--text-secondary); margin-top:4px;">Leave 0 to display raw encoder counts labeled as your chosen <span data-encoder-unit-echo>unit</span>.</div>
-                        </div>
-                    </div>
-                </div>
+                <!-- 4.0.512 — Encoder calibration moved into the compact line after Reports and channels -->
 
                 <!-- 4.0.179 — REMOVED "✂️ Auto-cutoff shipment" section. Superseded by
                      ejection-rule procedures with Action = "✂️ Close shipment" (v4.0.175)
@@ -2727,30 +2955,7 @@ MVE_SUPPORT_SITE=&lt;site&gt;</pre>
                      until they explicitly disable it via a config file edit or
                      by curling POST /api/auto_cutoff_config {auto_cutoff_enabled: false}. -->
 
-                <!-- 4.0.159 — Parent Object Color Check global toggle. When
-                     OFF: MVE never emits `_color`, and the chart tab hides the
-                     colour heatmap, the "Color baseline" pills, and the phase
-                     pills. When ON: MVE measures CIELAB on the largest
-                     role="parent" detection per frame (strict — no _root
-                     fallback), or on the whole frame if no parent-role class
-                     is designated yet. -->
-                <div class="control-section">
-                    <h3 data-i18n-prefix="🎨 " data-i18n="adv_parent_color_check">🎨 Parent Object Color Check</h3>
-                    <div style="background: rgba(30, 41, 59, 0.4); border: 1px solid rgba(51, 65, 85, 0.6); border-radius: 4px; padding: 12px; margin-bottom: 15px; font-size: 12px; color: var(--text-secondary);">
-                        Tracks colour drift by measuring CIELAB (L*a*b*) on the parent object's bounding box every frame. Turn this on after designating one class as <b>Role: 🌳 Parent</b> in the <b>Process</b> tab — MVE will measure that class's largest bbox. When off, the chart tab hides the colour heatmap and its baseline/phase pickers. Baseline is per <b>(camera, phase)</b>.
-                    </div>
-                    <div class="control-grid">
-                        <div class="control-item" style="grid-column: span 3;">
-                            <label style="cursor:pointer; display:inline-flex; align-items:center; gap:8px; padding:6px 0;">
-                                <input type="checkbox" id="color-check-enabled-input" style="width:16px; height:16px; cursor:pointer;">
-                                <span style="font-weight:600;" data-i18n="adv_enable_color_check">Enable Parent Object Color Check</span>
-                                <span style="font-size:11px; color:var(--text-secondary);" data-i18n="adv_color_check_hint">— off by default; opt-in per site.</span>
-                            </label>
-                            <button class="control-button" onclick="saveColorConfig()" style="background:var(--primary-color); color:white; margin-top:8px;" data-i18n="adv_save_color_check">Save color check</button>
-                            <div id="color-config-response" class="control-response"></div>
-                        </div>
-                    </div>
-                </div>
+                <!-- 4.0.512 — Parent colour check moved into the compact line after Reports and channels -->
 
                 <!-- 3.21.22 — AI Trainer integration. The "📤 Upload to AI Trainer"
                      button on the defect-drawer POSTs the RAW image bytes to the
@@ -2795,87 +3000,71 @@ MVE_SUPPORT_SITE=&lt;site&gt;</pre>
                     </div>
                 </div>
 
-                <!-- 3.24.0 — Notifications: shift reports delivered to a bot/chat.
-                     3.24.4 — single Telegram channel with configurable base URL. To use
-                     a Telegram-compatible service (self-hosted gateway, etc.) just
-                     change the base URL; the wire format is the same. Tokens are write-only. -->
-                <div class="control-section">
-                    <h3>📨 <span data-i18n="adv_notifications">Notifications</span></h3>
-                    <div style="background: rgba(30, 41, 59, 0.4); border: 1px solid rgba(51, 65, 85, 0.6); border-radius: 4px; padding: 12px; margin-bottom: 15px; font-size: 12px; color: var(--text-secondary);">
-                        Choose your messaging platform, then click the <span style="display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; border-radius:50%; background:#3b82f6; color:#fff; font-size:11px; font-weight:700; font-style:italic;">i</span> icon for a 5-step setup guide. Schedules below run on a cron — same format as classic crontab (5 fields: <code>MIN HOUR DOM MON DOW</code>).
+                <!-- 4.0.465 — shift-end times; 4.0.488 — moved here from the Hardware tab. The
+                     counts, the Line OEE "This shift" window and the accumulated chart start
+                     from 0 at every shift end. Nothing on the watchers themselves is reset. -->
+                <div class="control-section" id="shift-section">
+                    <h3>⏰ <span data-tr>Shift-end times</span></h3>
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <!-- 4.0.511 — a clock field per shift end (no typing mistakes); #sh-times keeps the list -->
+                        <input id="sh-times" type="hidden">
+                        <span id="sh-clocks" style="display:inline-flex; flex-wrap:wrap; gap:8px; align-items:center;"></span>
+                        <button id="sh-save" class="control-button" style="width:auto; margin:0; padding:5px 14px;" data-tr>Save</button>
+                        <span id="sh-msg" style="font-size:12px;"></span>
                     </div>
-                    <!-- v4.0.122 — Platform picker. Telegram and Bale share the same bot-API wire format,
-                         so the only real difference is the base URL. Picking Bale auto-fills base_url with
-                         the Bale API endpoint. The `i` icon opens a step-by-step modal per platform. -->
-                    <div style="display:flex; align-items:center; gap:12px; margin-bottom:14px; flex-wrap:wrap;">
-                        <span style="font-size:12px; color:var(--text-secondary); font-weight:500;" data-i18n="adv_platform">Platform:</span>
-                        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-                            <input type="radio" name="notif-platform" value="telegram" id="notif-platform-telegram" checked onchange="onNotifPlatformChange()">
-                            <span>✈️ Telegram</span>
-                        </label>
-                        <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
-                            <input type="radio" name="notif-platform" value="bale" id="notif-platform-bale" onchange="onNotifPlatformChange()">
-                            <span>🇮🇷 Bale (بله)</span>
-                        </label>
-                        <button type="button" onclick="showNotifSetupSteps()" title="Show 5-step setup guide for the selected platform"
-                                style="display:inline-flex; align-items:center; justify-content:center; width:24px; height:24px; border-radius:50%; background:#3b82f6; color:#fff; border:none; font-size:14px; font-weight:700; font-style:italic; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.3);">
-                            i
-                        </button>
-                        <span id="notif-platform-hint" style="font-size:11px; color:var(--text-secondary); font-style:italic;">
-                            Click the <b>i</b> to see how to set this up →
-                        </span>
-                    </div>
-                    <div class="control-grid">
-                        <div class="control-item">
-                            <div class="control-label"><span data-i18n-prefix="📨 " data-i18n="adv_bot_token">📨 Bot token</span> <small style="opacity:0.6;" data-i18n="adv_write_only">(write-only)</small></div>
-                            <input type="password" class="control-input" id="notif-telegram-token" placeholder="123456:ABCdefGHI…">
-                        </div>
-                        <div class="control-item">
-                            <div class="control-label" data-i18n="adv_default_chat_id">Default chat id</div>
-                            <input type="text" class="control-input" id="notif-telegram-chat" placeholder="-100… or 123456789">
-                        </div>
-                        <div class="control-item">
-                            <div class="control-label"><span data-i18n="adv_base_url">Base URL</span> <small style="opacity:0.6;" id="notif-baseurl-hint">(auto — leave blank for Telegram)</small></div>
-                            <input type="text" class="control-input" id="notif-telegram-baseurl" placeholder="https://api.telegram.org/bot{token}/">
-                        </div>
-                        <div class="control-item" style="display:flex; flex-direction:column; gap:6px;">
-                            <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
-                                <input type="checkbox" id="notif-telegram-enabled" style="width:14px; height:14px; cursor:pointer;">
-                                <span data-i18n="adv_enable_channel">Enable channel</span>
-                            </label>
-                            <div style="display:flex; gap:6px;">
-                                <button class="control-button" onclick="saveNotifChannel('telegram')" style="background:var(--secondary-color); color:white; padding:3px 10px; font-size:11px;" data-i18n="save">Save</button>
-                                <button class="control-button" onclick="testNotifChannel('telegram')" style="background:rgba(16,185,129,0.6); color:white; padding:3px 10px; font-size:11px;" data-i18n="adv_test_send">Test send</button>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="control-grid" style="margin-top:14px;">
-                        <!-- Schedules editor -->
-                        <div class="control-item" style="grid-column: span 2;">
-                            <div class="control-label" style="display:flex; align-items:center; justify-content:space-between;">
-                                <span data-i18n="adv_shift_schedules">Shift schedules (cron-style)</span>
-                                <button class="control-button" onclick="addNotifSchedule()" style="background:var(--primary-color); color:white; padding:3px 10px; font-size:11px;" data-i18n="adv_add_schedule">+ Add schedule</button>
-                            </div>
-                            <div id="notif-schedules" style="display:flex; flex-direction:column; gap:6px; margin-top:6px;">
-                                <div style="color:var(--text-secondary); font-style:italic; font-size:12px;">No schedules yet. Click "+ Add schedule" to wire a shift.</div>
-                            </div>
-                            <div style="display:flex; gap:8px; margin-top:8px;">
-                                <button class="control-button" onclick="saveNotifSchedules()" style="background:var(--primary-color); color:white;" data-i18n="adv_save_schedules">Save schedules</button>
-                                <button class="control-button" onclick="sendShiftReportNow()" style="background:rgba(245,158,11,0.6); color:white;" title="Run the first schedule immediately (skip the cron)" data-i18n="adv_send_now">Send now</button>
-                            </div>
-                            <div id="notif-response" class="control-response"></div>
-                        </div>
+                    <div id="sh-now" style="font-size:12px; color:var(--text-primary); margin-top:6px;"></div>
+                    <div style="font-size:12px; color:var(--text-secondary); margin-top:4px;" data-tr>The clock times at which a shift ends, in your local time. At each one the counters start again from 0: the This shift column and Line OEE in the Hardware tab, and the line reports and accumulated chart in the Charts tab. Leave empty for no shifts.</div>
+                </div>
 
-                        <!-- Audit log -->
-                        <div class="control-item" style="grid-column: span 2;">
-                            <div class="control-label" style="display:flex; align-items:center; justify-content:space-between;">
-                                <span data-i18n="adv_recent_sends">Recent sends</span>
-                                <button class="control-button" onclick="loadNotifLog()" style="background:rgba(51,65,85,0.6); color:white; padding:3px 10px; font-size:11px;" data-i18n="refresh">Refresh</button>
-                            </div>
-                            <div id="notif-log" style="margin-top:6px; max-height:220px; overflow-y:auto; font-size:11px; color:var(--text-secondary);">Loading…</div>
+                <!-- 4.0.492 — notifications the operator defines -->
+                <div class="control-section" id="notify-section">
+                    <h3>🔔 <span data-tr>Reports and channels</span></h3>
+                    <div style="font-size:12px; color:var(--text-secondary); margin-bottom:10px;" data-tr>Reports sent at set times, and the channels. A message for something that happens (a stop, waste, a defect, a camera off) is set in its rule: Process tab → Ejection Procedures → 🔔 Notify.</div>
+                    <div id="nt-box" style="color:var(--text-secondary); font-size:13px;" data-tr>Loading…</div>
+                    <!-- 4.0.510 — Report settings and Report text side by side (one under the other on a narrow screen) -->
+                    <div style="display:flex; flex-wrap:wrap; gap:28px; align-items:flex-start;">
+                    <div style="flex:1 1 520px; min-width:0;">
+                    <!-- 4.0.501 — every number the reports use, with its default -->
+                    <h4 style="margin:18px 0 8px; color:var(--text-primary);">⚙️ <span data-tr>Report settings</span></h4>
+                    <div id="nt-set" style="color:var(--text-secondary); font-size:13px;"></div>
+                    </div>
+                    <div style="flex:1 1 420px; min-width:0;">
+                    <!-- 4.0.506 — the fixed words of the reports -->
+                    <h4 style="margin:18px 0 8px; color:var(--text-primary);">✏️ <span data-tr>Report text</span></h4>
+                    <div style="font-size:12px; color:var(--text-secondary); margin-bottom:6px;" data-tr>Choose a report: you see a sample of it, and you can change its words.</div>
+                    <div id="nt-txt" style="color:var(--text-secondary); font-size:13px;"></div>
+                    </div>
+                    </div>
+                </div>
+
+                <!-- 4.0.512 — encoder unit + parent colour check on one line (were two big sections) -->
+                <div class="control-section" id="compact-section">
+                    <div style="display:flex; flex-wrap:wrap; align-items:center; gap:10px 28px;">
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                            <b>📏 <span data-tr>Encoder</span></b>
+                            <span class="info-tooltip">i<span class="info-tooltip-text" data-tr>The unit your line is measured in (Meter, Batch, …) and how many encoder pulses make 1 of it. Every length on the page uses this. 0 pulses = show the raw encoder count.</span></span>
+                            <span data-i18n="adv_unit_name">Unit name</span>
+                            <input type="text" class="control-input" style="margin:0; padding:4px 6px; width:130px;" id="encoder-unit-input" value="encoder_unit" placeholder="Meter, Batch, …"
+                                   oninput="window._refreshEncoderUnitLabels && window._refreshEncoderUnitLabels()">
+                            <span><span data-tr>Pulses per 1</span> <span data-encoder-unit-echo>unit</span></span>
+                            <input type="number" class="control-input" style="margin:0; padding:4px 6px; width:100px;" id="encoder-units-per-unit-input" min="0" step="0.001" placeholder="0">
+                            <button class="control-button" style="width:auto; margin:0; padding:4px 12px; background:var(--primary-color); color:white;" onclick="saveEncoderCalibration()" data-i18n="save">Save</button>
+                            <span id="encoder-unit-response" class="control-response" style="margin:0;"></span>
+                        </div>
+                        <div style="display:flex; flex-wrap:wrap; align-items:center; gap:6px;">
+                            <label style="cursor:pointer; display:inline-flex; align-items:center; gap:6px;">
+                                <input type="checkbox" id="color-check-enabled-input" style="width:16px; height:16px; cursor:pointer;">
+                                <b>🎨 <span data-tr>Parent colour check</span></b>
+                            </label>
+                            <span class="info-tooltip">i<span class="info-tooltip-text" data-tr>Measures the colour of the parent object (the class with Role: 🌳 Parent in the Process tab) in every picture, to catch colour changes. Off by default. When off, the Charts tab hides the colour chart.</span></span>
+                            <button class="control-button" style="width:auto; margin:0; padding:4px 12px; background:var(--primary-color); color:white;" onclick="saveColorConfig()" data-i18n="save">Save</button>
+                            <span id="color-config-response" class="control-response" style="margin:0;"></span>
                         </div>
                     </div>
                 </div>
+
+                <!-- 4.0.504 — the old "Messaging channel" box (3.24.0) is gone: its bot is the Default
+                     channel in Reports and channels above; its cron schedules became the reports. -->
 
                 <!-- Storage Path Section (3.21.11) -->
                 <div class="control-section">
@@ -3130,7 +3319,7 @@ MVE_SUPPORT_SITE=&lt;site&gt;</pre>
              /static/vendor/label-studio-1.4.0/) so the operator gets the IDENTICAL editor
              as ai-trainer.monitait.com, can correct YOLO boxes, and submit them back to
              the trainer via /api/ai_trainer/annotate. Pre-fills from inference_results.detections. -->
-        <link rel="stylesheet" href="/static/vendor/label-studio-1.4.0/css/main.css?v=4.0.464">
+        <link rel="stylesheet" href="/static/vendor/label-studio-1.4.0/css/main.css?v=4.0.513">
         <div id="annotate-modal" dir="ltr" style="display:none; position:fixed; inset:0; z-index:999998; background:rgba(0,0,0,0.92); align-items:center; justify-content:center; direction:ltr;" onclick="if(event.target===this) closeAnnotateModal();">
             <div style="background:#0f172a; border:1px solid rgba(71,85,105,0.6); border-radius:10px; width:96vw; max-width:1600px; height:92vh; display:flex; flex-direction:column;">
                 <div style="display:flex; gap:10px; padding:10px 16px; border-bottom:1px solid rgba(51,65,85,0.6); color:#fff; align-items:center;">
@@ -3171,11 +3360,12 @@ MVE_SUPPORT_SITE=&lt;site&gt;</pre>
                 </div>
             </div>
         </div>
-        <script src="/static/js/audio.js?v=4.0.464"></script>
-        <script src="/static/js/app-core.js?v=4.0.464"></script>
-        <script src="/static/js/support.js?v=4.0.464"></script>
+        <script src="/static/js/audio.js?v=4.0.513"></script>
+            <script src="/static/js/notify.js?v=4.0.513"></script>
+        <script src="/static/js/app-core.js?v=4.0.513"></script>
+        <script src="/static/js/support.js?v=4.0.513"></script>
         <!-- LSF must load before annotate.js (which references the global `LabelStudio`). -->
-        <script src="/static/vendor/label-studio-1.4.0/js/main.js?v=4.0.464"></script>
-        <script src="/static/js/annotate.js?v=4.0.464"></script>
+        <script src="/static/vendor/label-studio-1.4.0/js/main.js?v=4.0.513"></script>
+        <script src="/static/js/annotate.js?v=4.0.513"></script>
     </body>
 </html>

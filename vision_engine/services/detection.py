@@ -435,8 +435,43 @@ def _has_color_delta_procedure():
         return False
 
 
+def _area_in_unit(det, area_px, unit):
+    """4.0.486 — a bbox area (pixels²) in the unit an area rule asks for.
+    'px'  → pixels² (unchanged, the default for every existing rule)
+    'mm2' → mm², using the camera's px_per_mm; an uncalibrated camera counts 1 mm = 1 px
+    'pct' → % of the frame; frame size from the detection (_fw/_fh, stamped since
+            4.0.486), else the camera's latest frame. None when it cannot be worked out."""
+    if unit not in ('mm2', 'pct'):
+        return area_px
+    cam = None
+    try:
+        if _watcher is not None:
+            cam = getattr(_watcher, 'cameras', {}).get(int(det.get('_cam')))
+    except Exception:
+        cam = None
+    if unit == 'mm2':
+        ppm = None
+        try:
+            v = getattr(cam, 'px_per_mm', None)
+            ppm = float(v) if v not in (None, '') and float(v) > 0 else None
+        except (TypeError, ValueError):
+            ppm = None
+        return round(area_px / (ppm * ppm), 2) if ppm else float(area_px)
+    fw, fh = det.get('_fw'), det.get('_fh')
+    if not (fw and fh):
+        try:
+            fh, fw = cam.frame.shape[:2]
+        except Exception:
+            return None
+    try:
+        return round(100.0 * area_px / (float(fw) * float(fh)), 3)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
 def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out=None,
-                                   conf_mode='critical', side_effects=False, shipment=None):
+                                   conf_mode='critical', side_effects=False, shipment=None,
+                                   include_notify=False):
     """Evaluate eject rules from stored detections and procedures config.
 
     4.0.423 SIDE-EFFECTS — only the live inference path passes side_effects=True. The
@@ -463,7 +498,7 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
         count_equals  — exactly N instances detected
         count_greater — more than N instances detected
         count_less    — fewer than N instances detected
-        area_greater  — object bbox area > N pixels
+        area_greater  — object bbox area > N (rule['area_unit']: px² default, mm², % of frame)
         area_less     — object bbox area < N pixels
         area_equals   — object bbox area = N pixels
         color_delta   — color ΔE exceeds threshold vs reference
@@ -518,6 +553,10 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
     for proc in (procedures or []):
         if not proc.get('enabled', False):
             continue
+        # 4.0.492 — "notify only": never ejects, never colours the timeline, writes nothing.
+        # Only the notification engine asks for it (include_notify).
+        if not include_notify and str(proc.get('action') or '').strip().lower() == 'notify':
+            continue
         rules = proc.get('rules', [])
         if not rules:
             continue
@@ -552,6 +591,10 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
         def _eval_rule_inner(rule, dets=proc_dets):
             obj = rule.get('object', '')
             cond = rule.get('condition', 'count_equals')
+            # 4.0.492 — line / watcher value (cached by a background pass; no DB here)
+            if cond == 'line_metric':
+                from services import line_metrics
+                return line_metrics.check(rule)
             min_conf = _conf_for(rule)
             expected_count = rule.get('count', 1)
 
@@ -607,9 +650,14 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                 return actual > expected_count
             elif cond == 'count_less':
                 return actual < expected_count
-            # Area conditions (compare bbox area in pixels)
+            # Area conditions (bbox area). 4.0.486 — rule['area_unit']: 'px' (pixels², the
+            # default, as before), 'mm2' (real size via the camera's unit-to-pixel ratio;
+            # an uncalibrated camera counts 1 mm = 1 px) or 'pct' (% of the whole frame).
             elif cond in ('area_greater', 'area_less', 'area_equals'):
-                threshold = rule.get('area', 10000)
+                try:
+                    threshold = float(rule.get('area', 10000))
+                except (TypeError, ValueError):
+                    return False
                 if not obj_dets:
                     return False
                 # Use highest-confidence detection's area
@@ -618,7 +666,9 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                 h = int(best.get('ymax', 0)) - int(best.get('ymin', 0))
                 if w <= 0 or h <= 0:
                     return False
-                area = w * h
+                area = _area_in_unit(best, w * h, rule.get('area_unit', 'px'))
+                if area is None:
+                    return False
                 best['_area'] = area
                 if cond == 'area_greater':
                     return area > threshold
@@ -679,6 +729,9 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                 return None
             obj = rule.get('object', '?')
             cond = rule.get('condition', 'count_equals')
+            if cond == 'line_metric':
+                from services import line_metrics
+                return line_metrics.detail(rule)
 
             # 4.0.178 — shipment-life conditions
             if cond in ('shipment_time_greater', 'shipment_time_less'):
@@ -702,7 +755,8 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                 for det in proc_dets:
                     if isinstance(det, dict) and det.get('name') == obj and '_area' in det:
                         op = {'area_greater': '>', 'area_less': '<', 'area_equals': '='}[cond]
-                        return f"'{obj}' area {det['_area']}px {op} {rule.get('area', 10000)}"
+                        u = {'mm2': 'mm²', 'pct': '%'}.get(rule.get('area_unit'), 'px²')
+                        return f"'{obj}' area {det['_area']}{u} {op} {rule.get('area', 10000)}{u}"
                 return f"'{obj}' area out of range"
 
             # 3.22.5 — E (absolute color magnitude) rule detail
@@ -1423,8 +1477,16 @@ def process_frame(frame, capture_mode, capture_t=None, encoder=None, precomputed
                 cam_id = int(frame_id.rsplit('_', 1)[-1])
             except (ValueError, IndexError):
                 cam_id = 0
+            # 4.0.486 — frame size on each detection so area rules can work in % of the frame
+            try:
+                _fh, _fw = int(image.shape[0]), int(image.shape[1])
+            except Exception:
+                _fh = _fw = 0
             for det in yolo_res:
                 det['_cam'] = cam_id
+                if _fw and _fh:
+                    det['_fw'] = _fw
+                    det['_fh'] = _fh
 
             # 3.22.2 — Extract L*a*b* color when EITHER
             #   (a) a color_delta procedure exists (legacy ejection path), OR

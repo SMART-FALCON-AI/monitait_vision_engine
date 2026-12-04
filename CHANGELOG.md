@@ -5,7 +5,354 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.513] - 2026-12-05
+
+### Clearer comparison line
+- Reports say «تعداد سالم نسبت به شیفت قبل / دوره قبل» ("Good count against the shift / period before") instead of «نسبت به شیفت قبل / دوره قبل»: the change is in the good count.
+
+## [4.0.512] - 2026-12-05
+
+### Encoder unit and parent colour check on one line
+- The two big sections (Encoder Calibration, Parent Object Color Check) are now one compact line after Reports and channels; their long explanations are in (i) tooltips. Same fields, same Save.
+
+## [4.0.511] - 2026-12-05
+
+### Shift-end times: clock fields
+- Each shift end is a clock field (pick the hour and minute) with ✕ to remove it, and "+ Add a shift end". No more typing times with commas.
+
+## [4.0.510] - 2026-12-05
+
+### Report settings and Report text side by side
+- In the Advanced tab the two boxes sit next to each other (one under the other on a narrow screen), so there is less empty space.
+
+## [4.0.509] - 2026-12-05
+
+### Report text sample: Persian layout
+- Persian sample lines are right-to-left even when they start with a Latin word (OEE); numbers like 96.0% keep their order; the picture caption shows on its lines.
+
+## [4.0.508] - 2026-12-05
+
+### Report text: edit a sample of the report
+- Choosing a report shows a sample message of it, as it is sent. The words can be clicked and changed; the values (blue) are sample numbers, names and times and are locked (hover one to see what it is).
+- Lines shown only sometimes are under the sample, each with when it is shown.
+
+## [4.0.507] - 2026-12-05
+
+### Report text: one text box per report
+- Report text: a drop-down of the reports; choosing one opens its text in one box, line by line, as the report looks. The fixed words can be typed over; the values (blue boxes: names, numbers, times) are locked.
+- 🔗 marks a line that is in other reports too (changing it changes them all).
+
+## [4.0.506] - 2026-12-05
+
+### Report text can be changed in the page
+- New "✏️ Report text" box under Reports and channels: every fixed word of every report template (titles, labels, headings, lines) has a Persian and an English default, and the operator can write their own. Words in {braces} are filled in by MVE. Empty = back to the default.
+- The (i) sample of each template shows the operator's own words.
+- The (i) icons next to the templates look like the rest of the app.
+
+## [4.0.505] - 2026-12-04
+
+### Time zone drop-down shows city names
+- Each UTC offset in Report settings shows a few capitals or big cities on it (in Persian when the page is in Persian).
+
+## [4.0.504] - 2026-12-04
+
+### The old Messaging channel box is removed
+- The Default channel (its bot token, chat id, address, Bale or Telegram, on / off) is now edited in Reports and channels → Channels → Edit. It is stored where it always was, so sending does not change.
+- The old "📨 Messaging channel" box is gone from the Advanced tab, with its cron schedules and its log: the reports replace them.
+
+## [4.0.503] - 2026-12-04
+
+### Report timing settings for every report; "events" in the reports
+- "Drop a report after" now covers every-few-hours and daily reports too (they gave up after a fixed 1 hour).
+- New setting "Wait before a report" (default 3 min): how long an every-few-hours report waits for late watcher data (was fixed).
+- The reports call what the rules found "events" (اتفاقات), not "rules" (قوانین).
+
+## [4.0.502] - 2026-12-04
+
+### Time zone: a drop-down, default UTC
+- The time zone in Report settings is a drop-down of the UTC offsets. The default is UTC.
+- A site that was already running and never saved a time zone keeps the one it used before, so its shift times and reports do not move. A new box starts on UTC.
+
+## [4.0.501] - 2026-12-04
+
+### Report settings in the Advanced tab
+- New box "Report settings" under Reports and channels: stop length, no-data time, rule-ended time, most messages per hour, when a late report is dropped, when a late rule event is skipped, most pictures, most lines in a list, and the time zone. Each shows its default; "Back to defaults" restores them all.
+- One stop length for every report and template (was 10 min in some, 5 min in others). Default 10 min.
+- Saving the shift times no longer sets the time zone to that of the browser that saved them.
+
+## [4.0.500] - 2026-12-04
+
+### Persian for the new parts of the page
+- Shift-end times, Reports and channels (table, form, templates, channels) and the Notify row of each rule (and the line / watcher / camera choices, measures and periods) now show in Persian when the selector is on فارسی. They redraw at once when the selector changes.
+
+## [4.0.499] - 2026-12-04
+
+### Opening the page no longer changes the message language
+- 4.0.497 sent the page language to the server every time any browser opened the page, so one English browser switched all messages to English. Now only changing the selector does.
+
+## [4.0.498] - 2026-12-04
+
+### Report templates
+- Each report (Advanced tab, Reports and channels) now picks a template: Full report, Short summary, Problems only, Production, Pictures, Stops and downtime. The same six work for shift end, every few hours and daily.
+- In the template list, the ⓘ next to each one shows a sample message on hover. Preview still shows the real message from today's data.
+- Watchers and Pictures can now be set for every report, not only some kinds.
+- "Stops and downtime" and "Problems only" count stops of 5 minutes or more.
+
+## [4.0.497] - 2026-12-04
+
+### Messages use the page language
+- Removed the Language box from each rule's notification and from each report. Every message is now written in the language chosen with the selector on top of the page (Persian; any other choice = English). Changing the selector changes the messages.
+
+## [4.0.496] - 2026-12-04
+
+### The old report code is removed
+- Removed: the 4.0.490 report switch and API, the ready-made notification rows, the 4.0.490-491 sent lists, and the separate warning / critical counting by the end of a rule's name. Reports count every rule by its own name; their pictures come from the rules that went furthest beyond their limit.
+- A "Close shipment" rule can notify too.
+
+## [4.0.495] - 2026-12-04
+
+### The notification is part of the rule
+- Process tab: every procedure has **Notify** next to its action (channels, pictures and from which cameras, after how many matches, wait, also when it ends, language, own text, quiet hours, preview, send a sample). Works with Eject, Notify only and Close shipment.
+- The first list of a rule: shipment, lines, watchers, **cameras**, categories. For a line or watcher the next list is one list like the shipment's: OEE >, Idle time >, Waste >, Speed <, No data > ...; for a camera: Off >.
+- The fixed checks of 4.0.491 / 492 (line stopped, watcher silent, camera off, waste jump, critical place) are removed: they are ordinary rules now. Advanced tab: only reports (shift end, every few hours, daily) and channels.
+- A rule whose value is unknown for a moment (restart) no longer ends and starts again.
+
+## [4.0.494] - 2026-12-04
+
+### Rules made through the API can be edited and used in notifications
+- A procedure without an id (made through the API) could not be changed in the editor and a notification could not refer to it. It now gets an id derived from its name.
+
+## [4.0.493] - 2026-12-04
+
+### One bot for every channel
+- A notification channel without a bot token uses the Default bot (same address only), so a new channel needs just its chat id.
+
+## [4.0.492] - 2026-12-04
+
+### Rules for lines and watchers; notifications you define yourself
+- Process tab: a rule can test a **line** or a **watcher** (like the shipment): good / bad / total count, waste %, quality %, OEE, speed, stopped for, no data for; above / below / equal; over minutes or this shift. It can be mixed with camera rules by ANY / ALL. The values are computed in the background; no value = the rule does not match. A line / watcher rule cannot close the shipment.
+- New action **Notify only** (the default for line / watcher rules): nothing is ejected, coloured or stored as an ejection. Existing rules are unchanged.
+- Advanced tab, **Notifications**: add, change, copy, delete, switch on / off, preview and send a sample. Sent when a rule happens or is over (with its pictures, or pictures of chosen cameras), at shift end, every few hours, daily, line stopped, watcher silent, camera off, waste jump, a critical rule that keeps matching. Own text, Persian or English, waiting time, quiet hours, several Bale / Telegram channels. At most 30 messages an hour per channel.
+- Sites with the 4.0.490 reports on keep them as ready-made rows; everywhere else the ready-made rows are off.
+
+## [4.0.491] - 2026-12-03
+
+### Line reports and alerts to Telegram / Bale
+- With the shift report on: a 2-hour report, line stopped 10 min / running again (with estimated lost units), watcher silent 15 min / back, camera off 10 min / back, waste of the last hour far above normal, a critical rule that keeps matching (with picture). At most 12 alerts an hour; state survives a restart.
+- Shift report: waste %, stops of 10 min and more. Names keep their order in Persian text. Pictures have thin boxes.
+
+## [4.0.490] - 2026-12-03
+
+### Report to Telegram / Bale at every shift end
+- Advanced tab, Shift-end times: a checkbox sends a Persian report a few minutes after each shift ends (good, waste, quality, change from the shift before, stations with no data). Off by default; uses the Notifications channel. A failed send is retried for up to 3 h, and each shift is sent once. The last report can be previewed and sent by hand.
+- The report also carries: how many warnings and criticals (the ejection procedures, counted from the stored frames with the live rule function; X-warn / X-crit), the busiest places, average detections per picture, a table picture (OEE per line, average per camera) and up to 4 pictures of the worst places with their boxes.
+- OEE is only shown when the target speed and stop time exist; otherwise the report says what is missing.
+
+## [4.0.489] - 2026-12-03
+
+### Accumulated chart loads fast on a slow link
+- The accumulated chart now gets one total per minute from the server (`GET /api/watchers/minute_totals`) instead of up to 20000 single records per watcher, which did not finish loading over a remote tunnel. The totals are the same. "Per record" loads 2000 records again.
+
+## [4.0.488] - 2026-12-03
+
+### Charts: accumulated output per shift
+- Charts tab, Machines & OEE: a switch between **Per record** (as before) and **Accumulated per shift**, a running total of the OK counts that starts from 0 at every shift end (Advanced tab shift times). No shift times set: it starts at midnight and the note says so.
+- Shift lane under the time axis (like the shipment lane): one coloured bar per shift with its hours, a dashed line at every shift change.
+- Shift-end times moved from the Hardware tab to the **Advanced** tab (Hardware keeps the current shift and a link). "Shift schedules" in Notifications is now "Shift report times". Saved times are unchanged.
+- OEE is now stored through every shift: every 5 minutes the OEE so far of each line and station, and the whole-shift value once the shift has ended (table `watcher_oee_history`, `GET /api/watchers/oee_history`). Third button **OEE per shift** shows it, with a table of finished shifts. Old shifts are not back-filled. Samples are kept 90 days, shift values for good.
+- The first total drawn is a whole shift: watcher records are loaded back to the start of the shift that was running 24 h ago. Up to 20000 records per watcher (was 2000, which cut busy watchers short); the note names a watcher that has more.
+
+## [4.0.487] - 2026-11-24
+
+### Unit to pixel ratio: readable on the dark theme
+- The "1", "=" and "px" around the calibration inputs and the unit picker were dark grey on the dark camera card; they now use the normal text colour and the picker looks like the other inputs.
+
+## [4.0.486] - 2026-11-24
+
+### Areas in mm² or % of the picture, not only pixels
+- Cameras tab: "Pixels per mm" is now **Unit to pixel ratio**: `1 [mm / cm / m / inch] = N px`, mm by default. Switching the unit converts the number so the calibration stays the same. Stored as before (`px_per_mm`), plus the chosen unit (`px_scale_unit`) per camera.
+- Ejection procedures: an Area rule has a unit picker: **mm²** (real size, from the camera's unit to pixel ratio; a camera without one counts 1 mm = 1 px), **% of frame** (share of the whole picture) or **px²** (as before). New area rules start in mm². Existing rules keep px² and behave exactly as before. Decimals are allowed.
+- Each detection now carries the frame size (`_fw`, `_fh`) so "% of frame" works in the live path and when the timeline re-checks stored frames; older stored frames fall back to the camera's current frame size.
+- The eject reason shows the unit (e.g. `'hole' area 50.0mm² > 40mm²`). `/api/procedures` accepts `area_unit` = px / mm2 / pct and rejects anything else.
+
+## [4.0.485] - 2026-11-22
+
+### Review box rolls down in place; annotated frames show their boxes
+- The box is called "Review". Hovering it rolls the rest of the items DOWN inside the box, like the Encoder box (the wider panel that opened on top covered the buttons the moment the mouse arrived, so they could not be clicked).
+- One orange number = items waiting for you (the red unread count and the big separate number are gone). Tool buttons have translated tooltips: ⟳ check the line now, 🤖 ask the AI to review now, ✓✓ mark all notes as read. "MVE learned from your answers: N 👍 · M 👎" moved into the rolled-down part.
+- Hovering an item shows its full text.
+- Annotated frames (review window, chart hover) showed NO boxes when the database row was written more than 5 s after the capture (vteam12: 5.1 s). The lookup now allows up to 2 min after the capture, in the annotated render and in the annotation editor's prefill. Cached renders from before are not reused.
+
+## [4.0.484] - 2026-11-22
+
+### Review queue: narrow box tidy
+- The narrow review box no longer repeats "✏️ fix boxes" next to the item's "✏️ Fix boxes" button (it was cut off there); the wide hover panel still shows it.
+
+## [4.0.483] - 2026-11-22
+
+### Review queue follow-ups
+- Switching language redraws the review queue right away (its buttons stayed in the old language until the next refresh).
+- A "fix the boxes" ask expires after 7 days, like the server's "to fix" count (old frames are pruned from disk and could not be fixed anyway).
+
+## [4.0.482] - 2026-11-22
+
+### Review queue: fix the boxes when the model got it wrong
+- The review window has a "✏️ Fix the boxes" button. It opens the frame in the same annotation editor as the Charts tab, on top of the review window, with the model's boxes prefilled; saving sends them to the AI Trainer and returns to the review.
+- New one-tap reason "Box is wrong / missed a defect".
+- A decision that says the model got the frame wrong ("Box is wrong / missed a defect", or "Not a real defect" when the frame has other boxes) keeps the window open and asks to fix the boxes now (or Later).
+- Until it is fixed the item stays at the top of the queue with a "✏️ Fix boxes" button that opens the editor directly; the box shows how many are left to fix. A saved fix is recorded (new column `boxes_fixed_at`, `POST /api/ai_watch/notifications/{id}/boxes_fixed`).
+- While the editor is open the review window's keys (1/2/3/Esc) are off, so they don't fire underneath it.
+
+## [4.0.481] - 2026-11-21
+
+### Review window title readable
+- The title in the review window was dark on the dark background (a global heading colour won); it now uses the normal text colour.
+
+## [4.0.480] - 2026-11-21
+
+### Shipment badge and review items
+- The cut-off badge next to SHIPMENT is shorter ("Cut-Off: rules: TB", "Cut-Off: 1800 sec", "Cut-Off: off") so the rule names stay visible on the one-line header; the full description is still in its tooltip.
+- A pruned thumbnail shows an empty grey frame instead of the browser's broken-image icon.
+- New "Is this … right?" items say "Open it and decide OK / Grade B / Reject" (was ✓ / ✗).
+
+## [4.0.479] - 2026-11-21
+
+### Review queue: old frames and internal detections
+- A review item whose frame was already pruned from disk shows an empty thumbnail (tooltip "Image no longer on disk") and, in the review window, a short note instead of a broken image; the decision still works from the details.
+- Internal pseudo-detections (names starting with "_", e.g. `_color`) are no longer listed under "In this frame".
+
+## [4.0.478] - 2026-11-21
+
+### Dashboard: review queue, shipment on one line, metrics box at the bottom
+- **Shipment box:** "SHIPMENT" and the Auto Cut-Off badge share one line (smaller badge, full text in its tooltip). The shipment id stays on one line: its font shrinks to fit (18 → 10 px). **Length** now sits beside the id.
+- **Encoder box** (Encoder, Speed, Ej NG; the rest still rolls down on hover) moved to the bottom of the left column. Length left it (it is next to the shipment id now).
+- **AI notifications → Review queue** (same place, below Capture / Inference). The box shows the two newest open items, each with a thumbnail and its own **Review** button, plus "+ N more". Hovering the box (or focusing it with the keyboard) rolls out a wider panel over the live view with every item. Count of items waiting and "Reviewed today" on top.
+- **Review window:** the saved frame (annotated / raw toggle), what the model saw (class, confidence, box size, camera, time, shipment, encoder, the other detections in that frame) and the decision **OK / Grade B / Reject** with one-tap reasons (too close to the edge, too big, too many, strict customer, not a real defect) and a note. Keys 1 / 2 / 3, Esc. Other notes open in the same window with 👍 / 👎 + note. The live view, capture and ejector are not touched.
+- Backend: `ai_notifications` gets `verdict` and `reasons` columns (added automatically). New `POST /api/ai_watch/notifications/{id}/decision` (verdict ok | grade_b | reject, reasons from a fixed list, note). `GET /api/ai_watch/notifications` also returns `pending` and `reviewed_today`. "Not a real defect" counts as 👎 for the AI watch's learning and marks the frame for the AI Trainer; any other decision counts as 👍. Review items now carry the detection box and the frame's other detections.
+
+## [4.0.477] - 2026-11-21
+
+### Dashboard: AI notifications box that learns from the operator
+- CPU / RAM / Disk moved into the Disk Queue / Inference Queue box as three coloured bars (green → red); the separate System box is gone.
+- In its place: **🔔 AI notifications**. A background "AI watch" (every 10 min, `service_config.ai_watch`) checks the line and posts notes: defect-rate jump vs the last day, a class spiking vs its usual rate, a new defect class, cameras without a picture, disk/RAM high, and "Is this detection right?" cards with the image of the least-confident detection of the last hour.
+- Every note has 👍 / 👎 (✓ / ✗ on review cards) plus an optional "why?". Votes are stored in the new `ai_notifications` table and drive what comes next: 👎 raises that kind's threshold and cooldown, a kind rejected again and again is muted, ✗ cards offer 📤 AI Trainer for relabelling.
+- Optional AI review (active model from AI Configuration, every 6 h, max 4/day, 🤖 button = now): the model gets the line facts, the ejection rules and the operator's past ratings + notes as memory, and writes up to 3 insights. Logged in ai_usage.
+- New API: `/api/ai_watch/notifications`, `/{id}/feedback`, `/read_all`, `/run`, `/learning`, `/config`. New files `services/ai_watch.py`, `routers/ai_watch.py`; main.py registers the router and starts the loop.
+
+## [4.0.476] - 2026-11-17
+
+### IP camera cards: "Apply ROI" button removed
+- It applied the crop without saving it (lost on restart); 💾 Save already applies and saves, so the button did nothing Save doesn't. IP camera cards now show Restart + Save.
+
+## [4.0.475] - 2026-11-15
+
+### Clearer names for the built-in states
+- Up / Back / Dou → **TopLight / BackLight / Dual**; normal → **-Encoder** (one capture per encoder step), Max-FPS → **-Encoder-Fast** (0.01 s light settle, still per step), infinite → **-Timer** (every 5 s, independent of the encoder).
+- Sites that already got the 4.0.474 names receive the new set once; a site's own states (incl. ones named Up / Dou / Back) are kept as they are.
+
+## [4.0.474] - 2026-11-15
+
+### State management in the Cameras tab
+- Every state card has ✎ Edit (loads it into the editor) and 🗑 Delete (disabled on the active state). Clicking the card still activates it.
+- Built-in states instead of one "default": Up, Up-Max-FPS, Up-infinite, Back, Back-Max-FPS, Back-infinite, Dou, Dou-Max-FPS, Dou-infinite (Up = U light, Back = B light, Dou = B then U; Max-FPS = 0.01 s delay every step; infinite = 5 s, independent of step). Added once to each site's saved states (same-named saved states win); a deleted built-in stays deleted. "default" can now be deleted.
+- Cameras: "All" checkbox (field disabled) — the phase captures every camera, including hot-plugged ones.
+- Steps: "Independent of step" checkbox (= -1, field disabled). Analog: "Independent of analog" (= -1, field disabled). Fixes step 0 / analog 0 silently becoming -1.
+- Light mode order: U Off B On first, U On B Off second.
+- New states get ids after the site's own states, so built-ins never reuse a saved state's id.
+
+### Hot-plug
+- A hot-plugged camera starts with Auto on (exposure, white balance and gain by the camera).
+
+## [4.0.473] - 2026-11-15
+
+### Real USB hot-plug
+- Plug a USB camera into any free port: within seconds it becomes the next camera number with default settings, starts streaming and joins the first phase of the active state (saved). No restart, no popup, no "Detected" card, no need to have the UI open.
+- A background thread watches the USB ports every 3 s (4.0.471 only checked while the Cameras page was open, plus once at boot).
+- An unplugged saved camera no longer blocks new cameras; it keeps its own port and reopens when plugged back.
+- A saved camera that never opened now opens by itself instead of asking for a restart.
+
 ## [Unreleased]
+
+## [4.0.472] - 2026-11-14 - Dashboard click shows the same frame raw and annotated
+
+**Fixed**
+- **Clicking a dashboard picture opened a different annotated image than the raw one.** The raw image is loaded by the clicked frame's file, but the annotated one was looked up in the live timeline buffer, which only keeps the last few frames per camera. On a fast line (a frame every ~0.4 s) the clicked frame was gone after a few seconds, and the annotated view silently showed whatever newer frame sat in that column. The annotated view now always draws the clicked frame itself (from disk, with its saved detections) and never substitutes another frame. Seen on nafis-pardis.
+
+## [4.0.471] - 2026-11-14 - A new USB camera is added by itself
+
+**Changed**
+- **A camera plugged into a free USB port is added and opened automatically.** It gets the next camera number and the default settings (the same ones the old Add button used), and starts streaming at once, with no restart. This happens when the Cameras tab is opened or refreshed, and once about 45 s after the vision engine starts. The "Detected camera (not configured) — Add this camera" card no longer appears for it. Asked for on nafis-pardis, where a 12th camera sat unused behind that card.
+- The card still shows in one case: a saved USB camera has lost its port (its port is empty) while a camera answers on another port. That may be the same camera on a moved cable, so the operator picks with "Use this port", or adds it as a new camera. Nothing is added automatically while a saved camera waits on an empty port.
+- "Add this camera" now opens the camera at once instead of after a restart.
+
+**Note**
+- A new camera streams but is only photographed by the states whose phases list its number. Add it to the states that should use it.
+
+## [4.0.470] - 2026-11-04 - A saved USB camera cannot be deleted by a stale save
+
+**Fixed**
+- **A save built from a slightly old copy of the config could delete a saved camera.** This is a whole-config save such as "Save All". The port lock (4.0.467) kept each camera's port but not the camera itself. A saved USB camera can now only be removed by a config upload. Any other write that leaves it out keeps it, and so does a write that leaves out all cameras.
+
+## [4.0.469] - 2026-11-04 - Faster start with unplugged USB cameras
+
+**Fixed**
+- **Each unplugged USB camera delayed every start by 20 s** before the web server came up (4 unplugged cameras ≈ 85 s down). The wait for late-enumerating cameras is now one shared 20 s for all of them (`MVE_CAMERA_BYPATH_WAIT_SEC`). A camera still missing after that waits on its own port and opens by itself when it answers.
+
+## [4.0.468] - 2026-11-04 - Way out of a shared USB port; boot follows the saved config
+
+**Added**
+- **"✓ This is the camera on usb-0:N"** on the card of a camera that shares its saved USB port with other cameras. None of them opens, because one entry is certainly wrong. Press it on the camera that really is on that port, as you can see on the line. That camera keeps the port and opens at once. The others lose the port and get their own with **Use this port** on a detected camera. API: `POST /api/camera/{id}/keep-port`.
+- A saved camera with no USB port shows "No USB port saved for this camera" and is offered in the **Use this port** list.
+
+**Fixed**
+- **A camera's cable moved to another socket was hidden** from "DETECTED — NOT IN USE" when the new socket got the camera's old device number. The list now ignores old device numbers of cameras that are bound to a port.
+- **At boot, the cameras now follow the saved config.** They are opened from the config read before the database is up (on a cold start, the disk copy). If the database's config differs, a USB camera it no longer has is stopped and its device freed, and saved cameras not yet running are started on their own ports. A stopped camera now really releases its device.
+- **A brief flicker of a USB port link** (for example a udev reload) no longer closes a working camera. The port must be gone on two checks in a row, about 2 s.
+- The port picker no longer opens a disabled camera, and disabled cameras never block another camera's port.
+
+## [4.0.467] - 2026-11-04 - USB ports locked: no save can move a camera
+
+**Fixed** (a second code review of 4.0.466, which ran as a canary on vteam12 only)
+- **Port lock in the config store.** Every config write now goes through one check, made while other writes are locked out, against what is stored. A camera saved on a USB port keeps that port. No other entry may be put on a port that a saved camera holds; a new entry on such a port is dropped. Only the port picker and a config upload may change ports. This holds for every code path that saves.
+- **A save could copy one camera into another camera's entry.** This happened when an old entry held a raw `/dev/videoN` that is now another camera's port. A running camera is now saved onto its own number first, keeping its saved port. Old raw entries match only by exact text, and disabled entries never match.
+- **Two saved cameras on one USB port: neither opens now**, and every card says why. One of the two entries is certainly wrong and nothing can tell which. Opening the lower number (4.0.466) could file one camera's images, detections and ejections under the other's number. Once the port picker gives one of them another port, both open at once, with no restart. A legacy raw entry never takes a saved camera's port: only the raw entry is left closed.
+- **A camera waiting on an empty port** drops its old device number, so that number is never counted as its device. It opens the moment its port answers, instead of after up to 60 s of reconnect backoff. A camera whose port disappears is closed at once.
+- **A camera waiting on an empty port can be given another port** with "Use this port", for example after its cable moved to another socket. Before, only "Add this camera" was offered, which created a new camera number.
+- **A config upload that moves a camera to another port** writes its settings only after the camera has re-opened on the new port. Before, they went to its old device, which in a swap is the other camera's sensor.
+- **A config upload that gives a port to one camera while a running camera not in the upload holds it** is refused.
+- **Port names:** the newer `usbv2-` spelling of a port is the same port even while the port is empty.
+
+## [4.0.466] - 2026-11-04 - A USB camera stays on its own port, whatever the device numbers do
+
+**Fixed**
+- **A save could put a USB camera on ANOTHER camera's port** (kiancord, 2026-11-04). Camera 4 was saved on camera 3's port (usb-0:4.4) instead of its own port (usb-0:7). Its camera then stayed unused for 31 hours.
+  - Cause: every save worked a camera's port out from the device number it was reading at that moment, through a memory keyed by that number. After a USB disconnect or re-enumeration the numbers are handed out again, so the memory could answer with the port of the camera that used that number before.
+  - Fix: a save now writes the port the camera is configured on. Only an operator edit changes a USB camera's port: the new port picker or a config upload.
+- **One missing USB camera renumbered every camera after it.** Boot numbered the cameras that opened by their position in the list. One camera that did not open (an empty port, or two cameras saved on one port) gave each later camera the next one's number. Its images, settings, lane position and ejection rules then belonged to another camera (kiancord: camera 5's images were filed as camera 4, camera 6's as camera 5). Every camera now runs under the number it is saved under. A missing camera leaves its number empty.
+- **Two cameras saved on the same USB port:** boot opens only the lower-numbered one. The other is no longer silently skipped: its card says which camera holds the port.
+- **A saved USB camera that did not open vanished from the Cameras tab.** It now keeps its card, showing why: "No camera answers on its USB port …" or "Saved on USB port …, the same port as camera N".
+- **A camera whose port went empty re-opened its OLD device number**, and the kernel hands that number to the next camera that reconnects. The camera then read ANOTHER camera's sensor: its images, detections and ejections were filed under the wrong number. In Auto mode it also reset the other camera's image settings on every retry. A USB camera now opens only its own port's current device. While the port is empty it opens nothing and retries.
+- **A camera whose port was empty at start-up stayed off until the next restart.** It now runs under its own number, waiting on its own port, and opens by itself when its camera answers there.
+- **A port change made while the camera was running did not reach the camera.** The next save wrote the old port back, or moved the camera's name and settings to the camera that owns that port. A port change from the port picker or a config upload now moves the running camera to the new port at once.
+- **USB cameras started on a device number** (fresh install, auto-detect, `CAM_n_PATH`) were not tied to a port. When they lost their device, they could take over any free device, including another camera's. They are now tied to the port of the device they started on.
+- **An old raw `/dev/videoN` entry could take a saved camera's port.** A raw entry with a lower number whose device now belongs to another camera's port took that camera's place, and its first save made that permanent. Boot now gives saved ports their devices first. Converting a raw entry to a port never takes a port that another camera is saved on.
+- **One USB port under two names** (`usb-0:7` and `usbv2-0:7`, created by newer udev) is now treated as one port everywhere. Before, the same camera could be offered again as a new camera, or saved under a new ghost number.
+- **A camera that failed to start was saved as a new ghost camera** ("USB Camera N (failed)").
+- **A disabled camera no longer claims its USB port** at start-up.
+
+**Added**
+- **Port picker:** a detected camera that is not in use ("DETECTED — NOT IN USE") can be given to a saved camera that did not open, with **Use this port**. The camera opens on that port at once, with no restart. API: `POST /api/camera/{id}/port {by_path}`. It refuses a port that another camera already uses, saved or running. Port changes are saved one at a time.
+- **Config upload refuses two cameras on one USB port**, and says which cameras they are.
+
+## [4.0.465] - 2026-11-01 - Shift-end times: counters start from 0 at every shift end
+
+**Added**
+- **Shift-end times** (Hardware tab → Watcher Jets / Stations → ⏰ Shift-end times): type the clock times at which a shift ends, for example `06:00, 14:00, 22:00`, in local time (Persian digits work). This is the counter reset from 4.0.408, which was never merged and was lost when 4.0.417 rebuilt the stations. It uses the same saved setting, so times set back then come back.
+  - A new **This shift** column shows each station's OK / NG units since the last shift end. It starts again from 0 at every shift-end time.
+  - Line OEE and the Charts-tab line reports get **This shift** and **Previous shift** windows. When shift times are set they open on This shift.
+  - The box shows the current shift, how long it has run and when it ends.
+  - Nothing on the watchers is reset. A shift's counts are the sum of the reports since its start.
+  - API: `GET /api/watchers/shifts`; `POST /api/watchers/shifts {shift_times, tz_offset_minutes}`. The browser sends its own UTC offset, since the server clock is UTC. `GET /api/watchers` now also returns `shift`, plus `shift_ok` / `shift_ng` per station.
 
 ## [4.0.464] - 2026-11-01 - A watcher on its own is a line
 

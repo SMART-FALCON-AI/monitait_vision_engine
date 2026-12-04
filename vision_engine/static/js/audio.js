@@ -1107,6 +1107,72 @@ document.addEventListener('DOMContentLoaded', loadStoreObjectsFromServer);
 // ============== EJECTION PROCEDURES ==============
 let procedures = [];
 
+// 4.0.492 — lines and watchers a rule can test (/api/rule_targets)
+let _ruleTargets = { watchers: [], lines: [], cameras: [], channels: [], metrics: {} };
+const METRIC_TEXT = { good: 'Good count', bad: 'Bad count', total: 'Total count', waste_pct: 'Waste', quality_pct: 'Quality',
+                      oee_pct: 'OEE', speed: 'Speed', stop_min: 'Idle time', silent_min: 'No data', off_min: 'Off' };
+const METRIC_NO_WINDOW = ['stop_min', 'silent_min', 'off_min'];
+async function loadRuleTargets() {
+    try {
+        const r = await fetch('/api/rule_targets');
+        if (r.ok) { _ruleTargets = await r.json(); if (procedures.length) renderProcedures(); }
+    } catch (e) { /* the editor still works without them */ }
+}
+document.addEventListener('DOMContentLoaded', loadRuleTargets);
+// 4.0.495 — the notification of a rule, next to its action
+function updateNotify(procId, key, value, noRender) {
+    const proc = procedures.find(p => p.id === procId);
+    if (!proc) return;
+    const n = proc.notify = Object.assign({ on: false, channels: ['default'], images: 1, image_cams: [], after: 1, cooldown_min: 10, on_end: false, text: '', quiet_from: '', quiet_to: '' }, proc.notify || {});
+    n[key] = value;
+    if (key === 'on' && value && !n.channels.length) n.channels = ['default'];
+    if (!noRender) renderProcedures();
+    saveProcedures();
+}
+function toggleNotifyList(procId, key, id, on) {
+    const proc = procedures.find(p => p.id === procId);
+    const list = new Set(((proc && proc.notify && proc.notify[key]) || []).map(String));
+    if (on) list.add(String(id)); else list.delete(String(id));
+    updateNotify(procId, key, Array.from(list).map(x => key === 'image_cams' ? parseInt(x) : x), true);
+}
+async function testNotify(procId, send) {
+    const proc = procedures.find(p => p.id === procId), out = document.getElementById('nfy_' + procId);
+    if (!proc || !out) return;
+    out.style.display = 'block'; out.textContent = '…';
+    try {
+        const r = await fetch('/api/notifications/items/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ procedure: proc, send: !!send }) });
+        const d = await r.json();
+        out.textContent = d.text === undefined ? '✗ ' + (d.error || ('HTTP ' + r.status)) : d.text + (d.pictures ? '\n[+ ' + d.pictures + ' 🖼]' : '') + (send ? (d.sent ? '\n\n✓ Sent' : '\n\n✗ ' + (d.error || 'not sent')) : '');
+    } catch (e) { out.textContent = '✗ ' + e.message; }
+}
+function _notifyHtml(proc) {
+    const tr = x => (window.mveTr ? window.mveTr(x) : x);
+    const n = proc.notify || {}, id = proc.id, on = !!n.on;
+    const st = 'padding: 3px 6px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px;';
+    const num = (k, v, lo, hi, tip) => `<input type="number" min="${lo}" max="${hi}" value="${v}" title="${tip}" onchange="updateNotify('${id}', '${k}', Math.max(${lo}, Math.min(${hi}, parseInt(this.value) || ${lo})))" style="${st} width: 52px; text-align: center;">`;
+    const lab = 'font-size: 11px; color: var(--text-secondary);';
+    const ch = new Set((n.channels || ['default']).map(String)), cams = new Set((n.image_cams || []).map(String));
+    const btn = 'padding: 3px 9px; border-radius: 4px; cursor: pointer; font-size: 11px; background: rgba(59,130,246,0.15); color: #93c5fd; border: 1px solid rgba(59,130,246,0.4);';
+    return `<div style="margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(51,65,85,0.6);">
+        <div style="display: flex; gap: 8px 12px; align-items: center; flex-wrap: wrap;">
+            <label style="display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; color: ${on ? '#fbbf24' : 'var(--text-secondary)'};"><input type="checkbox" ${on ? 'checked' : ''} onchange="updateNotify('${id}', 'on', this.checked)" style="width: 14px; height: 14px;"> 🔔 ${tr('Notify')}</label>
+            ${!on ? '' : `
+            <span style="${lab}">${tr('Channel:')}</span>${(_ruleTargets.channels || []).map(c => `<label style="display: flex; gap: 4px; align-items: center; font-size: 11px; cursor: pointer;"><input type="checkbox" ${ch.has(String(c.id)) ? 'checked' : ''} onchange="toggleNotifyList('${id}', 'channels', '${_mveEsc(c.id)}', this.checked)"><bdi>${_mveEsc(c.name)}</bdi>${c.ready ? '' : ' ⚠'}</label>`).join('')}
+            <span style="${lab}">${tr('Pictures:')}</span>${num('images', n.images == null ? 1 : n.images, 0, 6, 'How many pictures to send')}
+            <span style="${lab}">${tr('After:')}</span>${num('after', n.after || 1, 1, 1000, 'Send after this many matching pictures (1 = at once)')}<span style="${lab}">${tr('matches')}</span>
+            <span style="${lab}">${tr('Wait:')}</span>${num('cooldown_min', n.cooldown_min || 0, 0, 10080, 'Minutes between two messages of this rule')}<span style="${lab}">${tr('min')}</span>
+            <label style="display: flex; gap: 4px; align-items: center; font-size: 11px; cursor: pointer;"><input type="checkbox" ${n.on_end ? 'checked' : ''} onchange="updateNotify('${id}', 'on_end', this.checked)"> ${tr('also when it ends')}</label>
+            <span style="${lab}">${tr('Quiet:')}</span><input value="${_mveEsc(n.quiet_from || '')}" placeholder="23:00" dir="ltr" data-q="from" style="${st} width: 52px;">–<input value="${_mveEsc(n.quiet_to || '')}" placeholder="06:00" dir="ltr" data-q="to" onchange="const a = this.parentNode.querySelector('[data-q=from]').value.trim(), b = this.value.trim(); const p = procedures.find(x => x.id === '${id}'); if (p) { p.notify = Object.assign({}, p.notify, { quiet_from: a }); updateNotify('${id}', 'quiet_to', b); }" style="${st} width: 52px;">
+            <button type="button" onclick="testNotify('${id}', false)" style="${btn}">${tr('Preview')}</button><button type="button" onclick="testNotify('${id}', true)" style="${btn}">${tr('Send a sample')}</button>`}
+        </div>
+        ${!on ? '' : `
+        <input dir="auto" value="${_mveEsc(n.text || '')}" placeholder="${_mveEsc(tr('Your own text (empty = ready-made). You can use {name} {reason} {time} {end} {minutes} {count}'))}" onchange="updateNotify('${id}', 'text', this.value)" style="${st} width: 100%; margin-top: 6px; box-sizing: border-box;">
+        ${(_ruleTargets.cameras || []).length ? `<details style="margin-top: 6px;"><summary style="${lab} cursor: pointer;">${tr('Pictures from:')} ${cams.size ? (_ruleTargets.cameras || []).filter(c => cams.has(String(c.id))).map(c => _mveEsc(c.name)).join(', ') : tr('the cameras of the rule')}</summary><div style="display: flex; gap: 5px 12px; flex-wrap: wrap; margin-top: 5px;">${_ruleTargets.cameras.map(c => `<label style="display: flex; gap: 4px; align-items: center; font-size: 11px; cursor: pointer;"><input type="checkbox" ${cams.has(String(c.id)) ? 'checked' : ''} onchange="toggleNotifyList('${id}', 'image_cams', '${_mveEsc(c.id)}', this.checked)"><bdi>${_mveEsc(c.name)}</bdi></label>`).join('')}</div></details>` : ''}
+        <pre id="nfy_${id}" dir="auto" style="display: none; white-space: pre-wrap; font-family: inherit; font-size: 12px; margin: 8px 0 0; padding: 8px; border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; color: var(--text-primary);"></pre>`}
+    </div>`;
+}
+function _isLineObj(o) { return /^@(watcher|line|camera):/.test(String(o || '')); }
+
 function addProcedure() {
     procedures.push({
         id: 'proc_' + Date.now(),
@@ -1138,7 +1204,7 @@ function addRule(procId) {
     // 4.0.395 — min_confidence is the CRITICAL (red / eject) threshold; marginal_confidence
     // is the optional lower MARGINAL (yellow / warn-only) band. Seed them equal so a new
     // rule has no yellow band until the operator lowers Marginal.
-    proc.rules.push({ object: firstClass, condition: 'count_equals', min_confidence: 30, marginal_confidence: 30, count: 1, area: 10000, max_delta_e: 5.0, reference_mode: 'previous' });
+    proc.rules.push({ object: firstClass, condition: 'count_equals', min_confidence: 30, marginal_confidence: 30, count: 1, area: 100, area_unit: 'mm2', max_delta_e: 5.0, reference_mode: 'previous' });   // 4.0.486 — new rules measure area in mm²
     renderProcedures();
 }
 
@@ -1170,6 +1236,48 @@ function updateRuleField(procId, ruleIndex, field, value) {
     const proc = procedures.find(p => p.id === procId);
     if (!proc || !proc.rules[ruleIndex]) return;
     const _prevCond = String(proc.rules[ruleIndex].condition || '');
+    // 4.0.492 — line / watcher rule fields
+    if (field === 'metric_op') {                       // one list, like the shipment's "Length >"
+        const [m, o] = String(value).split('|');
+        const r0 = proc.rules[ruleIndex];
+        if (r0.metric !== m) r0.value = { waste_pct: 5, quality_pct: 95, oee_pct: 80, speed: 60, stop_min: 10, silent_min: 15, off_min: 10 }[m] || 1000;
+        r0.metric = m; r0.op = o;
+        renderProcedures();
+        return;
+    }
+    if (field === 'metric' || field === 'op' || field === 'value' || field === 'window') {
+        const r = proc.rules[ruleIndex];
+        if (field === 'value') { const v = Number(value); if (value === '' || !Number.isFinite(v)) { renderProcedures(); return; } r.value = v; return; }
+        if (field === 'window') r.window = value === 'shift' ? 'shift' : (parseInt(value) || 60);
+        else r[field] = value;
+        if (field === 'metric') r.value = { waste_pct: 5, quality_pct: 95, oee_pct: 80, speed: 60, stop_min: 10, silent_min: 15 }[value] || 1000;
+        if (field === 'metric') r.op = (value === 'good' || value === 'total' || value === 'quality_pct' || value === 'oee_pct' || value === 'speed') ? 'less' : 'greater';
+        if (field !== 'op') renderProcedures();
+        return;
+    }
+    if (field === 'object' && _isLineObj(value)) {
+        const r = proc.rules[ruleIndex];
+        r.object = value;
+        if (r.condition === 'line_metric' && (value.startsWith('@camera:') !== (r.metric === 'off_min'))) {
+            r.metric = value.startsWith('@camera:') ? 'off_min' : 'stop_min'; r.value = 10; r.op = 'greater';
+        }
+        if (r.condition !== 'line_metric') {
+            Object.assign(r, { condition: 'line_metric', metric: value.startsWith('@camera:') ? 'off_min' : 'stop_min', op: 'greater', value: 10, window: 60 });
+            // a stopped line stays stopped: never eject by default
+            if (!proc.action || proc.action === 'eject') {
+                if (proc.rules.every(x => _isLineObj(x.object)) || confirm('A line, watcher or camera condition stays true for minutes and would eject every product.\n\nSet this procedure to "Notify only"?')) proc.action = 'notify';
+            }
+        }
+        renderProcedures();
+        return;
+    }
+    if (field === 'object' && _prevCond === 'line_metric') {
+        const r = proc.rules[ruleIndex];
+        ['metric', 'op', 'value', 'window'].forEach(k => delete r[k]);
+        r.condition = value === 'shipment' ? 'shipment_encoder_greater' : 'count_greater';
+        if (r.min_confidence == null) r.min_confidence = 30;
+        if (r.marginal_confidence == null) r.marginal_confidence = r.min_confidence;
+    }
     if (field === 'threshold') {
         // 4.0.453 — an emptied / zero / non-numeric shipment threshold was saved as null or 0,
         // i.e. "Time > 0" / "Length > 0": the rule fired on EVERY frame (close the shipment
@@ -1179,7 +1287,19 @@ function updateRuleField(procId, ruleIndex, field, value) {
         proc.rules[ruleIndex].threshold = v;
         return;
     }
-    if (field === 'min_confidence' || field === 'marginal_confidence' || field === 'count' || field === 'area') {
+    // 4.0.486 — area: decimals allowed (mm², %); switching the unit starts from that unit's default
+    if (field === 'area') {
+        proc.rules[ruleIndex].area = Math.max(0, parseFloat(value) || 0);
+        return;
+    }
+    if (field === 'area_unit') {
+        const u = ['mm2', 'pct'].includes(value) ? value : 'px';
+        if ((proc.rules[ruleIndex].area_unit || 'px') !== u) proc.rules[ruleIndex].area = { px: 10000, mm2: 100, pct: 1 }[u];
+        proc.rules[ruleIndex].area_unit = u;
+        renderProcedures();
+        return;
+    }
+    if (field === 'min_confidence' || field === 'marginal_confidence' || field === 'count') {
         proc.rules[ruleIndex][field] = Math.max(0, parseInt(value) || 0);
         // 4.0.395 — confidence fields clamp to 0..100 (percent).
         if (field === 'min_confidence' || field === 'marginal_confidence') proc.rules[ruleIndex][field] = Math.min(100, proc.rules[ruleIndex][field]);
@@ -1256,7 +1376,18 @@ function renderProcedures() {
             const isShipTime  = cond === 'shipment_time_greater'    || cond === 'shipment_time_less';
             const isShipEnc   = cond === 'shipment_encoder_greater' || cond === 'shipment_encoder_less';
             const isShipLife  = isShipTime || isShipEnc;
-            const isCount = !isColor && !isArea && !isShipLife;
+            const isLine = cond === 'line_metric';                  // 4.0.492
+            const isCount = !isColor && !isArea && !isShipLife && !isLine;
+            const _mSel = 'padding: 3px 6px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px;';
+            const lineControls = !isLine ? '' : `
+                <select onchange="updateRuleField('${proc.id}', ${ri}, 'metric_op', this.value)" title="What to check" style="${_mSel}">
+                    ${(String(rule.object || '').startsWith('@camera:') ? ['off_min'] : Object.keys(METRIC_TEXT).filter(m => m !== 'off_min')).map(m => [['greater', '&gt;'], ['less', '&lt;']].concat(rule.metric === m && rule.op === 'equal' ? [['equal', '=']] : []).map(([o, t]) => `<option value="${m}|${o}" ${rule.metric === m && rule.op === o ? 'selected' : ''}>${window.mveTr ? mveTr(METRIC_TEXT[m]) : METRIC_TEXT[m]} ${t}</option>`).join('')).join('')}
+                </select>
+                <input type="number" step="any" value="${rule.value != null ? rule.value : 0}" onchange="updateRuleField('${proc.id}', ${ri}, 'value', this.value)" title="Limit" style="${_mSel} width: 70px; text-align: center;">
+                <span style="font-size: 11px; color: var(--text-secondary);">${{ waste_pct: '%', quality_pct: '%', oee_pct: '%', speed: '/ min', stop_min: 'min', silent_min: 'min', off_min: 'min' }[rule.metric] || ''}</span>
+                ${METRIC_NO_WINDOW.includes(rule.metric) ? '' : `<select onchange="updateRuleField('${proc.id}', ${ri}, 'window', this.value)" title="Over which period" style="${_mSel}">
+                    ${[[5,'last 5 min'],[10,'last 10 min'],[30,'last 30 min'],[60,'last hour'],[120,'last 2 hours'],[480,'last 8 hours'],[1440,'last 24 hours'],['shift','this shift']].concat([5,10,30,60,120,480,1440,'shift'].includes(rule.window) ? [] : [[rule.window, 'last ' + rule.window + ' min']]).map(([v, t]) => `<option value="${v}" ${String(rule.window) === String(v) ? 'selected' : ''}>${window.mveTr ? mveTr(t) : t}</option>`).join('')}
+                </select>`}`;
             // 4.0.179 — Length input converts operator's unit → encoder pulses
             // on save (and back on render), so operators type "5 Meters" and
             // the backend stores 5 * upu pulses. Time input stays raw seconds.
@@ -1284,12 +1415,22 @@ function renderProcedures() {
                     onchange="updateRuleField('${proc.id}', ${ri}, 'count', this.value)"
                     title="Number of detected objects to compare against"
                     style="width: 45px; padding: 3px 5px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px; text-align: center;">`;
+            // 4.0.486 — area in px² (as before), mm² (camera's unit to pixel ratio) or % of the frame
+            const _aU = ['mm2', 'pct'].includes(rule.area_unit) ? rule.area_unit : 'px';
+            const _aDef = { px: 10000, mm2: 100, pct: 1 }[_aU];
+            const _aStep = { px: 100, mm2: 1, pct: 0.1 }[_aU];
+            const _tAreaTip = (window.t && window.t('tip_area_rule')) || 'Size of the detected box. px² = pixels; mm² = real size, using the camera’s unit to pixel ratio (Cameras tab; not set = 1 mm per px); % = share of the whole picture.';
             const areaInput = !isArea ? '' : `
-                <input type="number" value="${rule.area != null ? rule.area : 10000}" min="0" step="100"
+                <input type="number" value="${rule.area != null ? rule.area : _aDef}" min="0" step="${_aStep}"
                     onchange="updateRuleField('${proc.id}', ${ri}, 'area', this.value)"
-                    title="Area threshold in pixels (width × height of bounding box)"
+                    title="${_tAreaTip}"
                     style="width: 65px; padding: 3px 5px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px; text-align: center;">
-                <span style="font-size: 10px; color: var(--text-secondary);">px</span>`;
+                <select onchange="updateRuleField('${proc.id}', ${ri}, 'area_unit', this.value)" title="${_tAreaTip}"
+                    style="padding: 3px 4px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px;">
+                    <option value="mm2" ${_aU === 'mm2' ? 'selected' : ''}>mm²</option>
+                    <option value="pct" ${_aU === 'pct' ? 'selected' : ''}>${(window.t && window.t('area_pct_frame')) || '% of frame'}</option>
+                    <option value="px" ${_aU === 'px' ? 'selected' : ''}>px²</option>
+                </select>`;
             const colorControls = !isColor ? '' : `
                 <input type="number" value="${rule.max_delta_e != null ? rule.max_delta_e : 5.0}" min="0" step="0.5"
                     onchange="updateRuleField('${proc.id}', ${ri}, 'max_delta_e', this.value)"
@@ -1320,15 +1461,24 @@ function renderProcedures() {
                     title="Target: 'shipment' evaluates against the running shipment (time / length). Any other option evaluates against per-frame class detections."
                     style="padding: 3px 6px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px; min-width: 100px;">
                     <option value="shipment" ${_isShipObj ? 'selected' : ''}>📦 shipment</option>
+                    ${[['line', '🔗', 'Lines'], ['watcher', '📟', 'Watchers'], ['camera', '📷', 'Cameras']].map(([k, ic, lab]) => {
+                        const list = (_ruleTargets[k + 's'] || []).slice();
+                        const cur = String(rule.object || '');
+                        if (cur.startsWith('@' + k + ':') && !list.some(o => '@' + k + ':' + o.id === cur)) list.push({ id: cur.slice(k.length + 2), name: cur.slice(k.length + 2) + ' (gone)' });
+                        return !list.length ? '' : '<optgroup label="' + (window.mveTr ? mveTr(lab) : lab) + '">' + list.map(o => '<option value="@' + k + ':' + _mveEsc(o.id) + '" ' + (cur === '@' + k + ':' + o.id ? 'selected' : '') + '>' + ic + ' ' + _mveEsc(o.name) + '</option>').join('') + '</optgroup>';
+                    }).join('')}
+                    <optgroup label="${window.mveTr ? mveTr('Categories') : 'Categories'}">
                     ${(() => {
                         const names = new Set(detectedObjectClasses);
-                        if (rule.object && rule.object !== 'shipment') names.add(rule.object);
+                        if (rule.object && rule.object !== 'shipment' && !_isLineObj(rule.object)) names.add(rule.object);
                         return Array.from(names).sort().map(name =>
                             '<option value="' + _mveEsc(name) + '" ' + (rule.object === name ? 'selected' : '') + '>' + _mveEsc(name) + '</option>'
                         ).join('');
                     })()}
+                    </optgroup>
                 </select>
-                <select onchange="updateRuleField('${proc.id}', ${ri}, 'condition', this.value); if(typeof renderProcedures==='function') renderProcedures();"
+                ${lineControls}
+                <select ${isLine ? 'hidden' : ''} onchange="updateRuleField('${proc.id}', ${ri}, 'condition', this.value); if(typeof renderProcedures==='function') renderProcedures();"
                     title="${_isShipObj ? 'Shipment-life conditions: elapsed time or accumulated length since the current shipment opened.' : 'Per-detection conditions: object count, bbox area, or CIELAB colour drift.'}"
                     style="padding: 3px 6px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px;">
                     ${_isShipObj ? `
@@ -1350,7 +1500,7 @@ function renderProcedures() {
                 ${areaInput}
                 ${colorControls}
                 ${shipInput}
-                ${_isShipObj ? '' : `
+                ${_isShipObj || isLine ? '' : `
                     <span style="font-size: 11px; color: #eab308;" title="MARGINAL — detections at/above this confidence show a YELLOW warning box on the dashboard. No hardware ejection.">⚠ Marg:</span>
                     <input type="number" value="${(rule.marginal_confidence != null ? rule.marginal_confidence : rule.min_confidence)}" min="0" max="100" step="1"
                         onchange="updateRuleField('${proc.id}', ${ri}, 'marginal_confidence', this.value)"
@@ -1414,10 +1564,11 @@ function renderProcedures() {
                              prefix (Advanced tab → Auto-cutoff shipment). Cooldown
                              is shared with the time/encoder auto-cutoff. -->
                         <span style="font-size: 10px; color: var(--text-secondary);">Action:</span>
-                        <select onchange="updateProcedureField('${proc.id}', 'action', this.value); saveProcedures(); if(typeof renderProcedures==='function') renderProcedures();"
-                            title="What happens when the rule matches. 'Eject' fires the GPIO ejector. 'Close shipment' closes the current shipment id and opens a new one (same rebase as the time-based auto-cutoff)."
+                        <select onchange="if (this.value === 'eject' && procedures.some(p => p.id === '${proc.id}' && p.rules.some(r => r.condition === 'line_metric')) && !confirm('This procedure has a line or watcher rule. While it is true, EVERY product is ejected.\n\nReally eject?')) { this.value = 'notify'; } updateProcedureField('${proc.id}', 'action', this.value); saveProcedures(); if(typeof renderProcedures==='function') renderProcedures();"
+                            title="What happens when the rule matches. 'Eject' fires the GPIO ejector. 'Notify only' does nothing on the line: use it in Advanced → Notifications. 'Close shipment' closes the current shipment id and opens a new one (same rebase as the time-based auto-cutoff)."
                             style="padding: 3px 6px; background: rgba(30,41,59,0.6); color: var(--text-primary); border: 1px solid rgba(51,65,85,0.6); border-radius: 4px; font-size: 11px;">
                             <option value="eject" ${(!proc.action || proc.action === 'eject') ? 'selected' : ''}>⏏️ Eject</option>
+                            <option value="notify" ${proc.action === 'notify' ? 'selected' : ''}>${window.mveTr ? mveTr('🔔 Notify only') : '🔔 Notify only'}</option>
                             <option value="shipment_close" ${proc.action === 'shipment_close' ? 'selected' : ''}>✂️ Close shipment</option>
                         </select>
                         ${proc.action === 'shipment_close' ? `
@@ -1453,6 +1604,7 @@ function renderProcedures() {
                 <button onclick="addRule('${proc.id}')"
                     title="Add a new rule to this procedure — rules are combined using the logic (AND/OR) above"
                     style="padding: 3px 10px; background: rgba(59,130,246,0.2); color: var(--primary-color); border: 1px solid rgba(59,130,246,0.4); border-radius: 4px; cursor: pointer; font-size: 11px;">+ Add Rule</button>
+                ${_notifyHtml(proc)}
             </div>
         `;
     }).join('');
@@ -3089,3 +3241,6 @@ document.addEventListener('DOMContentLoaded', function() {
         loadChatHistory();
     }
 });
+
+// 4.0.500 — redraw the procedures in the new language
+document.addEventListener('mve-lang', () => { try { if (typeof renderProcedures === 'function' && Array.isArray(window.procedures || procedures)) renderProcedures(); } catch (e) {} });
