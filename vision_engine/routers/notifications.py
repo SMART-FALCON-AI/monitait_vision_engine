@@ -316,6 +316,19 @@ def notify_preview(payload: Dict[str, Any]):
     from services import notify
     try:
         ids = {c["id"] for c in notify.get_config()["channels"]}
+        if payload.get("procedure") and str(payload["procedure"].get("action") or "").strip().lower() == "shipment_close":
+            # 4.0.517 — a close-shipment rule sends the shipment report: the last finished shipment
+            from services import shipment_report
+            pr = payload["procedure"]
+            n = notify.clean_notify(dict(pr.get("notify") or {}, on=False, channels=(pr.get("notify") or {}).get("channels") or []), "rule") or {}
+            fa = notify.site_lang() != "en"
+            text, pics = shipment_report.preview(pr, fa)        # 4.0.518 — with the shipment chart
+            out = {"text": text, "pictures": len(pics)}
+            if payload.get("send") is True:
+                if not n.get("channels"):
+                    raise ValueError("choose at least one channel")
+                out["sent"], out["error"] = notify.deliver(n, ("🧪 نمونه\n" if fa else "🧪 Sample\n") + text, pics, limit=False, force=True)
+            return out
         if payload.get("procedure"):                          # 4.0.495 — the notification of a rule
             pr = payload["procedure"]
             n = notify.clean_notify(dict(pr.get("notify") or {}, on=False, channels=(pr.get("notify") or {}).get("channels") or []), "rule") or {}

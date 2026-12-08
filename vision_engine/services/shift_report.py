@@ -81,7 +81,18 @@ def matches_of(frames: Dict[int, Tuple[str, List[dict]]], procedures) -> List[tu
         if not hit:
             continue
         few = any(r.get("condition") == "count_less" for r in p["rules"])
-        order = sorted(cams, key=lambda c: len(frames[c][1]), reverse=not few)
+        # 4.0.522 — the picture of the camera that saw it: a camera that matches the rule on its own
+        # first, then the one with most of the rule's objects. Counting every detection put the
+        # camera with most film edges and dye lines first (razin: "Stain" sent a picture of no stain).
+        objs = {str(r.get("object") or "").upper() for r in p["rules"]}
+
+        def _telling(c):
+            own = frames[c][1]
+            alone = evaluate_eject_from_detections(own or [{"name": "", "confidence": 0, "_cam": c}],
+                                                   [dict(p, action="notify")], side_effects=False, include_notify=True)[0]
+            n = sum(1 for d in own if str(d.get("name") or "").upper() in objs)
+            return (0 if alone else 1, n if few else -n)
+        order = sorted(cams, key=_telling)
         out.append((p, why[0].split(": ", 1)[-1] if why else "", _score(p, dets), [frames[c][0] for c in order[:6]]))
     return out
 
@@ -139,16 +150,19 @@ def collected_until() -> Optional[datetime]:
     return r[0] if r else None
 
 
-def top_images(start: datetime, end: datetime, n: Optional[int] = None) -> List[dict]:
-    """The worst picture of each of the rules that went furthest beyond their limit."""
-    from services.notify import _schema, settings
+def top_images(start: datetime, end: datetime, n: Optional[int] = None, skip_live: bool = True) -> List[dict]:
+    """The worst picture of each of the rules that went furthest beyond their limit.
+    4.0.522 — not of a rule whose own alert already sent its picture when it happened."""
+    from services.notify import _schema, settings, live_picture_rules
     _schema()
     n = min(settings()["max_pictures"], MAX_PHOTOS if n is None else n)
-    rows = _x("SELECT DISTINCT ON (pid) name, reason, score, last, images FROM rule_events "
+    rows = _x("SELECT DISTINCT ON (pid) name, reason, score, started, last, images, pid FROM rule_events "
               "WHERE started >= %s AND started < %s AND jsonb_array_length(COALESCE(images, '[]'::jsonb)) > 0 "
               "ORDER BY pid, score DESC NULLS LAST", (start, end), "all") or []
+    sent = live_picture_rules() if skip_live else set()
+    rows = [r for r in rows if r[6] not in sent]
     rows.sort(key=lambda r: -(r[2] or 0))
-    return [{"name": r[0], "reason": r[1], "ts": r[3], "path": r[4][0]} for r in rows[:n]]
+    return [{"name": r[0], "reason": r[1], "started": r[3], "ts": r[4], "path": r[5][0]} for r in rows[:n]]
 
 
 def camera_averages(start: datetime, end: datetime) -> List[dict]:

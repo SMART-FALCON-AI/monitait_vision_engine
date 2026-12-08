@@ -240,7 +240,9 @@ def clean_notify(n: Any, where: str) -> Optional[Dict[str, Any]]:
            "images": _int(n.get("images"), 0, settings()["max_pictures"], 0), "image_cams": [int(c) for c in lst("image_cams") if str(c).isdigit()][:MAX_IMAGES],
            "after": _int(n.get("after"), 1, 1000, 1), "cooldown_min": _int(n.get("cooldown_min"), 0, 10080, 0),
            "on_end": n.get("on_end") is True, "lang": site_lang(), "text": str(n.get("text") or "")[:2000],
-           "quiet_from": _hm(n.get("quiet_from"), where), "quiet_to": _hm(n.get("quiet_to"), where)}
+           "quiet_from": _hm(n.get("quiet_from"), where), "quiet_to": _hm(n.get("quiet_to"), where),
+           # 4.0.519 — the objects a close-shipment rule's shipment report shows (empty = all but the Parent ones)
+           "report_classes": [str(c)[:120] for c in lst("report_classes") if str(c).strip()][:200]}
     if out["on"] and not out["channels"]:
         raise ValueError(f"{where}: choose a channel for the notification")
     if bool(out["quiet_from"]) != bool(out["quiet_to"]):
@@ -256,6 +258,8 @@ def rule_items(procedures) -> List[Dict[str, Any]]:
         n = p.get("notify")
         if not p.get("enabled") or not isinstance(n, dict) or not n.get("on"):
             continue
+        if str(p.get("action") or "").strip().lower() == "shipment_close":
+            continue                    # 4.0.517 — its message is the shipment report (services/shipment_report.py)
         base = dict(n, lang=lang, id="r:" + p["id"], name=str(p.get("name") or ""), procedures=[p["id"]], enabled=True)
         out.append(dict(base, when="rule"))
         if n.get("on_end"):
@@ -412,8 +416,14 @@ def _to_channel(ch: Dict[str, Any], text: str, photos: List[Tuple[bytes, str, st
     rest = list(photos)
     if rest and not rest[0][2] and len(text) <= 900:
         ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, **to)
+        if not ok:
+            # 4.0.520 — say why (it was silent), and try the picture once more before giving it up
+            logger.warning("notification picture refused (%s), trying again: %s", ch.get("name"), info.get("error"))
+            time.sleep(3)
+            ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, **to)
         rest = rest[1:]
         if not ok:                                         # a picture must never cost the message
+            logger.warning("notification picture refused again, sending the text only: %s", info.get("error"))
             ok, info = send_text(text=text, **to)
     else:
         ok, info = send_text(text=text, **to)
@@ -599,12 +609,40 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
             sm = settings()["stop_min"]
             out.append(tx("p_stops", fa, stop_min=sm, count=len(st), minutes=f"{m:.0f}"))
         out.append("")
+    out += line_oee_lines(a, b, fa)
     if with_rules:
         rows = rule_counts(a, b)
         if rows:
             out.append(tx("events", fa))
             out += rule_lines(rows, fa)
     return "\n".join(out).strip() if some else None
+
+
+def line_oee_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
+    """4.0.521 — OEE of every line (two or more chained stations) over the report's own
+    period, the same numbers as the Hardware tab's line OEE for that window. Without a
+    target speed the OEE would only be the quality, so it says so instead of a number."""
+    from services import watcher_metrics as wm
+    try:
+        res = wm.compute_lines(int(a.timestamp() * 1000), int(b.timestamp() * 1000))
+    except Exception as e:
+        logger.warning("report: line OEE skipped: %s", e)
+        return []
+    out = []
+    for ln in res.get("lines") or []:
+        if len(ln.get("stations") or []) < 2 or not ln.get("input"):
+            continue
+        q, o = ln.get("quality"), ln.get("oee")
+        m = ln.get("missing") or []
+        lack = [tx(t, fa) for k, t in (("ideal_rate", "sh_target_speed"), ("downtime_percent", "sh_stop_time")) if k in m]
+        if lack or o is None:
+            oee = tx("line_oee_na", fa, missing=(" و " if fa else " and ").join(lack) or "—")
+        else:
+            oee = f"{o * 100:.0f}%"
+        out.append(tx("line_oee", fa, name=lr.ltr(ln.get("name") or ""),
+                      input=f"{ln['input']:,.0f}", output=f"{float(ln.get('output') or 0):,.0f}",
+                      quality=f"{q * 100:.0f}%" if q is not None else "—", oee=oee))
+    return [tx("line_oee_head", fa)] + out + [""] if out else []
 
 
 def rule_counts(a: datetime, b: datetime) -> List[tuple]:
@@ -675,7 +713,7 @@ def shift_pictures(start: datetime, end: datetime, n: int, lang: str) -> List[Tu
         for im in sr.top_images(start, end, n) if n > 0 else []:
             b = sr.photo_bytes(im["path"])
             if b:
-                out.append((b, "frame.jpg", tx("picture_caption", fa, name=lr.ltr(im['name']), reason=lr.ltr(im['reason']), time=f"{_local(im['ts']):%H:%M}")))
+                out.append((b, "frame.jpg", picture_caption(im, fa)))
     except Exception as e:
         logger.warning("shift pictures failed: %s", e)
     return out
@@ -684,10 +722,29 @@ def shift_pictures(start: datetime, end: datetime, n: int, lang: str) -> List[Tu
 _DO = {"rule": do_rule, "rule_end": do_rule, "shift_end": do_shift, "every_hours": do_every, "daily": do_daily}
 
 
+_LIVE_PICS: Dict[str, Any] = {"pids": set()}
+
+
+def live_picture_rules() -> set:
+    """4.0.522 — ids of the rules whose own alert sends a picture the moment they happen;
+    the reports do not send those pictures a second time."""
+    return set(_LIVE_PICS["pids"])
+
+
+def picture_caption(im: Dict[str, Any], fa: bool) -> str:
+    """4.0.522 — a report picture says when it happened: start – end (or one time)."""
+    a, b = _local(im.get("started") or im["ts"]), _local(im["ts"])
+    when = f"{a:%H:%M}" if f"{a:%H:%M}" == f"{b:%H:%M}" else (f"{a:%H:%M} تا {b:%H:%M}" if fa else f"{a:%H:%M} – {b:%H:%M}")
+    return tx("picture_caption", fa, name=lr.ltr(im["name"]), reason=lr.ltr(im["reason"]), time=when)
+
+
 def run_once(now: Optional[datetime] = None, procedures=None) -> None:
     _schema()
     now = now or datetime.now(timezone.utc)
-    for item in get_config()["items"] + rule_items(procedures):
+    rules = rule_items(procedures)
+    _LIVE_PICS["pids"] = {i["procedures"][0] for i in rules
+                          if i["when"] == "rule" and i.get("channels") and int(i.get("images") or 0) > 0}
+    for item in get_config()["items"] + rules:
         if not item.get("enabled") or not item.get("channels") or item.get("when") not in _DO:
             continue
         if is_quiet(item, now):

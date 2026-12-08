@@ -806,6 +806,7 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                     continue
                 try:
                     if _watcher is not None:
+                        _closing = str(getattr(_watcher, "shipment", "") or "")   # 4.0.517
                         # 4.0.189 — pass procedure name as prefix override so
                         # the new shipment id carries the rule's label instead
                         # of the global "MR". Operator no longer maintains a
@@ -819,6 +820,9 @@ def evaluate_eject_from_detections(detections_list, procedures, matched_cams_out
                                 f"rule-based cutoff fired ({proc_name}): "
                                 f"new shipment {new_id}"
                             )
+                            # 4.0.517 — the closed shipment's report, when the rule notifies
+                            from services import shipment_report as _shr
+                            _shr.on_closed(proc, _closing)
                 except Exception as _sce:
                     logger.warning(f"rule-based cutoff dispatch failed: {_sce}")
                 # rule-based cutoff procedures don't add to eject_reasons

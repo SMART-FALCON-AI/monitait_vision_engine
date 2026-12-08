@@ -5,6 +5,62 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.522] - 2026-12-08
+
+### Alert pictures show the right camera; shift pictures say when
+- A rule alert now sends the picture of the camera that actually saw the problem. Before, it sent the picture of the camera with the most detections of any kind (film edges, dye lines), so on razin a "Stain" alert came with a picture that had no stain in it.
+- The shift report (and the every-few-hours report) no longer sends again the pictures of rules that already sent their own picture the moment they happened. Rules without their own alert still get their picture in the report.
+- Each report picture now shows when it happened ("🕑 ساعت 14:13 تا 14:20"). The "Pictures" report still sends every event's picture.
+
+## [4.0.521] - 2026-12-08
+
+### Line OEE in the every-few-hours report
+- The 2-hour (every-few-hours) report, and the daily report on the full template, now end with a «🏭 خطوط» section: one line per production line (two or more stations chained by "next station"), with pieces in, pieces out, quality and OEE for the report's own period. These are the same numbers as the Hardware tab's line OEE for that window.
+- When a line has no target speed or stop time, OEE is not a real number (it would only be the quality), so the report says what is missing instead, the same as the shift report.
+- The three new texts are editable in Report text (heading, line, "not calculated").
+- Asked for on shoga after lines 21/22/23 (scissor → Mcal) were set up.
+
+## [4.0.520] - 2026-12-06
+
+### Shipment report: score against the shipment before, and the picture
+- New line under the quality score: «امتیاز نسبت به محموله قبل: ▲ 3.2%» ("Score against the shipment before"), the change in percent from the shipment that finished just before. Editable in Report text → Shipment closed.
+- When Bale refuses the picture, the reason is now written in the log and the picture is tried once more before the text goes alone (it fell back silently; one khoy report came without its chart).
+
+## [4.0.519] - 2026-12-05
+
+### Choose the objects in the shipment report
+- By default the shipment report and its chart leave out the Parent objects (like the fabric itself, found in every picture). The count, the "Found most" list (up to 8) and the chart now count the whole shipment.
+- A close-shipment rule with 🔔 Notify on has "Objects in the shipment report" (Process tab): tick the ones to show; none ticked = the default.
+
+## [4.0.518] - 2026-12-05
+
+### Shipment report with its chart
+- The shipment report now comes with a picture of the shipment: one row per camera, the length along the roll across, a dot for each detection coloured by class (like "Camera × encoder" in the Charts tab), with the class counts. The report text is the caption of the picture.
+- A stray encoder jump does not squash the chart (the outer 1% of positions are left out).
+
+## [4.0.517] - 2026-12-05
+
+### Shipment report when a rule closes the shipment
+- A rule with action "Close shipment" and 🔔 Notify on now sends the result of the shipment it closed: start and end time, length (reset-safe), quality score, status (Release / Re-inspect / Hold), detections and the classes found most, and the rule that closed it. Sent once per shipment, about 20 s after the close; it replaces the plain "🔔 rule" message for that rule.
+- Its words are a new report in Advanced → Reports and channels → Report text → "Shipment closed", editable like the others. Preview on the rule shows the last finished shipment.
+
+## [4.0.516] - 2026-12-05
+
+### Clearer event and stop lines
+- «• 23-Park-high-crit: 2 بار (1 دقیقه)» was not clear. Now: «2 بار رخ داد، در مجموع 1 دقیقه» ("happened 2 times, 1 min in total"). Stops in the Problems report: «3 بار توقف، در مجموع 35 دقیقه».
+- Only the default words changed; a text the operator saved stays as it is.
+
+## [4.0.515] - 2026-12-05
+
+### Persian report lines in the right direction
+- A Persian report line that starts with a Latin name (like «• 23-Park-high-crit: 12 بار» under «اتفاقات») was shown left to right in Bale, so «بار» and «دقیقه» were in the wrong place. Such lines now start with an invisible right-to-left mark.
+
+## [4.0.514] - 2026-12-05
+
+### (i) icons work as soon as the page appears
+- The hover help of every (i) was switched on only after the page had loaded every camera picture: about 20 s on vteam12, and never on Shoga (30 cameras). Now it works at once.
+- Report text: hovering a blue value shows "Filled in by MVE: ..." again (a typo had broken it).
+
 ## [4.0.513] - 2026-12-05
 
 ### Clearer comparison line

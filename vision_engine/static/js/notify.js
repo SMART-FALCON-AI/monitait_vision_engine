@@ -68,25 +68,33 @@
         pictures: ['Pictures', ['title_shift', 'date_line', 'pc_head'], ['picture_caption']],
         stops: ['Stops and downtime', ['title_shift', 'date_line', '', 'stops_head', ['stop_line', 'stop_no_data'], '', 'st_total', 'st_total_line', '', 'no_data'], ['st_none']],
         rule: ['Event messages', ['rule_msg', '', 'rule_end'], []],
+        shipment: ['Shipment closed', ['shp_title', 'shp_time', 'shp_length', 'shp_score', 'shp_against', 'shp_status', 'shp_detections', 'shp_defects_head', 'shp_defect_line', 'shp_rule'],
+            ['shp_release', 'shp_reinspect', 'shp_hold', 'shp_pending', 'shp_pulses']],
     };
     const WHEN = { sh_oee_missing: 'instead of the OEE line, when OEE can not be worked out', sh_target_speed: 'used in the line above', sh_stop_time: 'used in the line above',
         sh_empty: 'when no data came in the shift', pr_none: 'when nothing went wrong', st_none: 'when there was no stop',
         against_period: 'every few hours or daily, instead of the shift', oee_table: 'under the OEE picture', picture_caption: 'under each picture',
-        title_daily: 'title of the daily report' };
+        title_daily: 'title of the daily report',
+        shp_release: 'status: good, can be sent', shp_reinspect: 'status: check it again', shp_hold: 'status: bad, keep it',
+        shp_pending: 'status: too little data', shp_pulses: 'the unit when the encoder has no unit set' };
     // sample values [English, Persian]; some lines have their own
     const VS = { name: ['Line 1', 'خط ۱'], count: ['4', '4'], minutes: ['35', '35'], good: ['12,480', '12,480'], bad: ['520', '520'], total: ['13,000', '13,000'],
         percent: ['4.0%', '4.0%'], quality: ['96.0%', '96.0%'], oee: ['78.2%', '78.2%'], missing: ['target speed', 'سرعت هدف'], avg: ['3.4', '3.4'],
         names: ['Watcher 4', 'واچر ۴'], speed: ['18', '18'], change: ['▲ 6%', '▲ 6%'], waste: ['4.0%', '4.0%'], idle: ['35', '35'],
         list: ['Line 1 78%, Line 2 82%', 'خط ۱ 78%، خط ۲ 82%'], stop_min: ['10', '10'], from: ['10:05', '10:05'], to: ['10:40', '10:40'],
-        day: ['2026-12-04', '۱۴۰۵/۰۹/۱۳'], hours: ['2', '2'], reason: ['defect > 5: 9', 'defect > 5: 9'], time: ['10:14', '10:14'], end: ['10:40', '10:40'] };
+        day: ['2026-12-04', '۱۴۰۵/۰۹/۱۳'], hours: ['2', '2'], reason: ['defect > 5: 9', 'defect > 5: 9'], time: ['10:14', '10:14'], end: ['10:40', '10:40'],
+        shipment: ['Stitch2612051339571', 'Stitch2612051339571'], length: ['1,240.5', '1,240.5'], unit: ['Meter', 'Meter'], score: ['92.4', '92.4'],
+        status: ['✅ Release', '✅ قابل ارسال'], rule: ['Stitch', 'Stitch'] };
     const EV = ['Camera 3 too many defects', 'دوربین ۳ عیب زیاد'];
     const VK = { event_line: { name: EV, minutes: ['22', '22'] }, event_minutes: { minutes: ['22', '22'] }, picture_caption: { name: EV }, rule_msg: { name: EV }, rule_end: { name: EV, count: ['9', '9'] },
-        s_events: { count: ['2', '2'], list: ['Camera 3 too many defects ×4, Line 2 idle ×1', 'دوربین ۳ عیب زیاد ×4، توقف خط ۲ ×1'] } };
+        s_events: { count: ['2', '2'], list: ['Camera 3 too many defects ×4, Line 2 idle ×1', 'دوربین ۳ عیب زیاد ×4، توقف خط ۲ ×1'] },
+        shp_detections: { count: ['37', '37'] }, shp_against: { change: ['▲ 3.2%', '▲ 3.2%'] }, shp_defect_line: { name: ['Weft', 'Weft'], count: ['12', '12'] }, shp_time: { from: ['07:12', '07:12'], to: ['09:40', '09:40'], minutes: ['148', '148'] } };
     const VN = { name: 'name', count: 'count', minutes: 'minutes', good: 'good count', bad: 'bad count', total: 'total', percent: 'bad percent', quality: 'quality',
         oee: 'OEE', missing: 'what is missing', avg: 'average', names: 'names', speed: 'speed', change: 'change in good count', waste: 'waste percent', idle: 'idle minutes',
-        list: 'list', stop_min: 'stop length', from: 'start time', to: 'end time', day: 'date', hours: 'hours', reason: 'reason', time: 'time', end: 'end time' };
+        list: 'list', stop_min: 'stop length', from: 'start time', to: 'end time', day: 'date', hours: 'hours', reason: 'reason', time: 'time', end: 'end time',
+        shipment: 'shipment id', length: 'length', unit: 'unit', score: 'quality score', status: 'status', rule: 'rule' };
     const skKeys = k => (SK[k] ? SK[k][1].concat(SK[k][2]).filter(x => x !== '').flat() : []);
-    const TAIL = { event_line: 1, stop_line: 1 };          // can be followed by " (22 min)" / " — no data"
+    const TAIL = { event_line: 1, stop_line: 1 };          // can be followed by ", 22 min in total" / " (35 min)" / " — no data"
     const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     function custom(txt, tpl) {                             // the (i) samples, with the operator's own words
         if (!X) return txt;
@@ -97,7 +105,7 @@
             const names = [], frag = /^ \S/.test(d);
             const src = d.split(/(\{\w+\})/).map(q => { const m = q.match(/^\{(\w+)\}$/); if (m) { names.push(m[1]); return '([^\\n]+?)'; } return reEsc(q); }).join('');
             let re;
-            try { re = new RegExp((frag ? '' : '^') + src + (frag ? '' : (TAIL[t.key] ? '(?=$| \\(| —)' : '$')), 'gm'); } catch (e) { return; }
+            try { re = new RegExp((frag ? '' : '^') + src + (frag ? '' : (TAIL[t.key] ? '(?=$| \\(| —|,|،)' : '$')), 'gm'); } catch (e) { return; }
             txt = txt.replace(re, (...m) => own.replace(/\{(\w+)\}/g, (w, k) => { const i = names.indexOf(k); return i < 0 ? w : m[1 + i]; }));
         });
         return txt;
@@ -113,7 +121,7 @@
             const m = q.match(/^\{(\w+)\}$/);
             if (m) {
                 const v = ((VK[k] || {})[m[1]] || VS[m[1]] || [m[1], m[1]])[li];
-                return '<span contenteditable="false" dir="auto" data-v="' + esc(m[1]) + '" title=""' + esc(tr('Filled in by MVE') + ': ' + tr(VN[m[1]] || m[1])) + '" style="' + VAL + '">' + esc(v) + '</span>';
+                return '<span contenteditable="false" dir="auto" data-v="' + esc(m[1]) + '" title="' + esc(tr('Filled in by MVE') + ': ' + tr(VN[m[1]] || m[1])) + '" style="' + VAL + '">' + esc(v) + '</span>';
             }
             return q ? '<span contenteditable="true" data-s style="' + ED + '">' + esc(q) + '</span>' : '';
         }).join('') + '</span>';
@@ -164,14 +172,14 @@
     const tr = x => (window.mveTr ? window.mveTr(x) : x);
     const TPL = {
         full: { en: 'Full report', fa: 'گزارش کامل', s: {
-            en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\n🔹 Line 1\nGood: 12,480\nBad: 520 (4.0%)\nQuality: 96.0%\nGood count against the shift before: ▲ 6%\nOEE: 78.2%\n\n📷 Average detections per picture: 3.4\n🔔 Events:\n  • Camera 3 too many defects: 4 times (22 min)\n⛔ Stops of 10 min or more:\n  • Line 1: 10:05 – 10:40 (35 min)\n\n+ 🖼 OEE table and the worst pictures',
-            fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\n🔹 خط ۱\nسالم: 12,480\nضایعات: 520 (4.0%)\nکیفیت: 96.0%\nتعداد سالم نسبت به شیفت قبل: ▲ 6%\nOEE: 78.2%\n\n📷 میانگین تشخیص در هر تصویر: 3.4\n🔔 اتفاقات:\n  • دوربین ۳ عیب زیاد: 4 بار (22 دقیقه)\n⛔ توقف‌های 10 دقیقه به بالا:\n  • خط ۱: 10:05 تا 10:40 (35 دقیقه)\n\n+ 🖼 جدول OEE و بدترین تصویرها' } },
+            en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\n🔹 Line 1\nGood: 12,480\nBad: 520 (4.0%)\nQuality: 96.0%\nGood count against the shift before: ▲ 6%\nOEE: 78.2%\n\n📷 Average detections per picture: 3.4\n🔔 Events:\n  • Camera 3 too many defects: happened 4 times, 22 min in total\n⛔ Stops of 10 min or more:\n  • Line 1: 10:05 – 10:40 (35 min)\n\n+ 🖼 OEE table and the worst pictures',
+            fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\n🔹 خط ۱\nسالم: 12,480\nضایعات: 520 (4.0%)\nکیفیت: 96.0%\nتعداد سالم نسبت به شیفت قبل: ▲ 6%\nOEE: 78.2%\n\n📷 میانگین تشخیص در هر تصویر: 3.4\n🔔 اتفاقات:\n  • دوربین ۳ عیب زیاد: 4 بار رخ داد، در مجموع 22 دقیقه\n⛔ توقف‌های 10 دقیقه به بالا:\n  • خط ۱: 10:05 تا 10:40 (35 دقیقه)\n\n+ 🖼 جدول OEE و بدترین تصویرها' } },
         short: { en: 'Short summary', fa: 'خلاصه کوتاه', s: {
             en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\nLine 1: waste 4.0% · good 12,480 · idle 35 min\nLine 2: waste 3.2% · good 9,910 · idle 12 min\nOEE: Line 1 78%, Line 2 82%\n\n⚠ 2 events: Camera 3 too many defects ×4, Line 2 idle ×1',
             fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\nخط ۱: ضایعات 4.0% · سالم 12,480 · توقف 35 دقیقه\nخط ۲: ضایعات 3.2% · سالم 9,910 · توقف 12 دقیقه\nOEE: خط ۱ 78%، خط ۲ 82%\n\n⚠ 2 اتفاق: دوربین ۳ عیب زیاد ×4، توقف خط ۲ ×1' } },
         problems: { en: 'Problems only', fa: 'فقط مشکلات', s: {
-            en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\n🔔 Events:\n  • Camera 3 too many defects: 4 times (22 min)\n\n⛔ Stops of 10 min or more:\n  • Line 1: 3 times, 35 min\n\n⚠️ No data: Watcher 4\n\n(If nothing went wrong: ✅ No problems)',
-            fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\n🔔 اتفاقات:\n  • دوربین ۳ عیب زیاد: 4 بار (22 دقیقه)\n\n⛔ توقف‌های 10 دقیقه به بالا:\n  • خط ۱: 3 بار، 35 دقیقه\n\n⚠️ بدون داده: واچر ۴\n\n(اگر مشکلی نبود: ✅ مشکلی نبود)' } },
+            en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\n🔔 Events:\n  • Camera 3 too many defects: happened 4 times, 22 min in total\n\n⛔ Stops of 10 min or more:\n  • Line 1: stopped 3 times, 35 min in total\n\n⚠️ No data: Watcher 4\n\n(If nothing went wrong: ✅ No problems)',
+            fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\n🔔 اتفاقات:\n  • دوربین ۳ عیب زیاد: 4 بار رخ داد، در مجموع 22 دقیقه\n\n⛔ توقف‌های 10 دقیقه به بالا:\n  • خط ۱: 3 بار توقف، در مجموع 35 دقیقه\n\n⚠️ بدون داده: واچر ۴\n\n(اگر مشکلی نبود: ✅ مشکلی نبود)' } },
         production: { en: 'Production', fa: 'تولید', s: {
             en: '📋 Shift report\n🗓 2026-12-04  |  07:00 – 19:00\n\n🔹 Line 1\nGood: 12,480  |  Bad: 520  |  Total: 13,000\nSpeed: 18 / min\nGood count against the shift before: ▲ 6%\n\n🔹 Line 2\nGood: 9,910  |  Bad: 330  |  Total: 10,240\nSpeed: 14 / min\nGood count against the shift before: ▼ 3%',
             fa: '📋 گزارش پایان شیفت\n🗓 ۱۴۰۵/۰۹/۱۳  |  07:00 تا 19:00\n\n🔹 خط ۱\nسالم: 12,480  |  ضایعات: 520  |  کل: 13,000\nسرعت: 18 در دقیقه\nتعداد سالم نسبت به شیفت قبل: ▲ 6%\n\n🔹 خط ۲\nسالم: 9,910  |  ضایعات: 330  |  کل: 10,240\nسرعت: 14 در دقیقه\nتعداد سالم نسبت به شیفت قبل: ▼ 3%' } },

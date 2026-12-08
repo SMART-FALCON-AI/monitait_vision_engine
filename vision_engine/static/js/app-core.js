@@ -2494,35 +2494,10 @@ function stopLiveFeedUpdates() {
 // Start live feed updates when cameras are loaded
 window.addEventListener('load', () => {
     setTimeout(startLiveFeedUpdates, 1000);
-    // Global tooltip — rendered at <body> level, outside all stacking contexts
-    const _gTip = document.getElementById('global-tooltip');
-    document.addEventListener('mouseenter', (e) => {
-        if (!e.target || typeof e.target.closest !== 'function') return;
-        const trigger = e.target.closest('.info-tooltip, .info-tooltip-sm');
-        if (!trigger || !_gTip) return;
-        const src = trigger.querySelector('.info-tooltip-text');
-        if (!src) return;
-        // Use innerHTML so multi-line / formatted descriptions render.
-        // Source content is internally generated (i18n strings + math
-        // channel descriptions), not user input — safe.
-        _gTip.innerHTML = src.innerHTML;
-        _gTip.style.display = 'block';
-        const rect = trigger.getBoundingClientRect();
-        const tw = _gTip.offsetWidth;
-        const th = _gTip.offsetHeight;
-        let top = rect.top - th - 8;
-        if (top < 4) top = rect.bottom + 8;
-        let left = rect.left + rect.width / 2 - tw / 2;
-        left = Math.max(4, Math.min(left, window.innerWidth - tw - 4));
-        _gTip.style.top = top + 'px';
-        _gTip.style.left = left + 'px';
-    }, true);
-    document.addEventListener('mouseleave', (e) => {
-        if (!e.target || typeof e.target.closest !== 'function') return;
-        const trigger = e.target.closest('.info-tooltip, .info-tooltip-sm');
-        if (trigger && _gTip) _gTip.style.display = 'none';
-    }, true);
 });
+// 4.0.514 — the global (i) tooltip is wired by a small script at the top of status.html,
+// so it works while the page is still loading (it was here, on window 'load').
+
 
 // ===== STATE MANAGEMENT FUNCTIONS =====
 let statesData = {};

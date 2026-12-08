@@ -18,16 +18,21 @@ TEXTS: Dict[str, tuple] = {
     "date_line": ("all", "🗓 {day}  |  {from} – {to}", "🗓 {day}  |  {from} تا {to}"),
     "watcher": ("all", "🔹 {name}", "🔹 {name}"),
     "events": ("all", "🔔 Events:", "🔔 اتفاقات:"),
-    "event_line": ("all", "  • {name}: {count} times", "  • {name}: {count} بار"),
-    "event_minutes": ("all", " ({minutes} min)", " ({minutes} دقیقه)"),
+    "event_line": ("all", "  • {name}: happened {count} times", "  • {name}: {count} بار رخ داد"),
+    "event_minutes": ("all", ", {minutes} min in total", "، در مجموع {minutes} دقیقه"),
     "stops_head": ("all", "⛔ Stops of {stop_min} min or more:", "⛔ توقف‌های {stop_min} دقیقه به بالا:"),
     "stop_line": ("all", "  • {name}: {from} – {to} ({minutes} min)", "  • {name}: {from} تا {to} ({minutes} دقیقه)"),
     "stop_no_data": ("all", " — no data", " — داده نرسید"),
     "no_data": ("all", "⚠️ No data: {names}", "⚠️ بدون داده: {names}"),
     "against_shift": ("all", "Good count against the shift before: {change}", "تعداد سالم نسبت به شیفت قبل: {change}"),
     "against_period": ("all", "Good count against the period before: {change}", "تعداد سالم نسبت به دوره قبل: {change}"),
-    "picture_caption": ("all", "🔔 {name}\n{reason}\n{time}", "🔔 {name}\n{reason}\n{time}"),
+    "picture_caption": ("all", "🔔 {name}\n{reason}\n🕑 {time}", "🔔 {name}\n{reason}\n🕑 ساعت {time}"),
     "oee_table": ("all", "📊 OEE and average detections", "📊 جدول OEE و میانگین تشخیص دوربین‌ها"),
+    # 4.0.521 — line OEE in the every-few-hours and daily reports (lines of two or more stations)
+    "line_oee_head": ("all", "🏭 Lines:", "🏭 خطوط:"),
+    "line_oee": ("all", "  • {name}: in {input}  |  out {output}  |  quality {quality}  |  OEE {oee}",
+                 "  • {name}: ورودی {input}  |  خروجی {output}  |  کیفیت {quality}  |  OEE {oee}"),
+    "line_oee_na": ("all", "— (no {missing})", "— ({missing} ثبت نشده)"),
     # ---- Full report, at shift end
     "sh_good": ("full_shift", "Good: {good}", "سالم: {good}"),
     "sh_bad": ("full_shift", "Bad: {bad} ({percent})", "ضایعات: {bad} ({percent})"),
@@ -49,7 +54,7 @@ TEXTS: Dict[str, tuple] = {
     "s_oee": ("short", "OEE: {list}", "OEE: {list}"),
     "s_events": ("short", "⚠ {count} events: {list}", "⚠ {count} اتفاق: {list}"),
     # ---- Problems only
-    "pr_stop_line": ("problems", "  • {name}: {count} times, {minutes} min", "  • {name}: {count} بار، {minutes} دقیقه"),
+    "pr_stop_line": ("problems", "  • {name}: stopped {count} times, {minutes} min in total", "  • {name}: {count} بار توقف، در مجموع {minutes} دقیقه"),
     "pr_none": ("problems", "✅ No problems", "✅ مشکلی نبود"),
     # ---- Production
     "pd_counts": ("production", "Good: {good}  |  Bad: {bad}  |  Total: {total}", "سالم: {good}  |  ضایعات: {bad}  |  کل: {total}"),
@@ -60,13 +65,29 @@ TEXTS: Dict[str, tuple] = {
     "st_none": ("stops", "✅ No stops of {stop_min} min or more", "✅ توقف {stop_min} دقیقه به بالا نبود"),
     "st_total": ("stops", "⏱ Idle in total:", "⏱ جمع توقف:"),
     "st_total_line": ("stops", "  • {name}: {minutes} min", "  • {name}: {minutes} دقیقه"),
+    # ---- 4.0.517 shipment closed (a rule with action "Close shipment" and Notify on)
+    "shp_title": ("shipment", "📦 Shipment closed: {shipment}", "📦 محموله بسته شد: {shipment}"),
+    "shp_time": ("shipment", "🕑 {from} – {to}  ({minutes} min)", "🕑 {from} تا {to}  ({minutes} دقیقه)"),
+    "shp_length": ("shipment", "📏 Length: {length} {unit}", "📏 طول: {length} {unit}"),
+    "shp_pulses": ("shipment", "pulses", "پالس"),
+    "shp_score": ("shipment", "⭐ Quality score: {score} of 100", "⭐ امتیاز کیفیت: {score} از 100"),
+    "shp_against": ("shipment", "Score against the shipment before: {change}", "امتیاز نسبت به محموله قبل: {change}"),
+    "shp_status": ("shipment", "Status: {status}", "وضعیت: {status}"),
+    "shp_release": ("shipment", "✅ Release", "✅ قابل ارسال"),
+    "shp_reinspect": ("shipment", "⚠️ Re-inspect", "⚠️ نیاز به بازبینی"),
+    "shp_hold": ("shipment", "⛔ Hold", "⛔ نگه داشته شود"),
+    "shp_pending": ("shipment", "⏳ Not enough data for a result", "⏳ داده برای نتیجه کافی نیست"),
+    "shp_detections": ("shipment", "🔍 Detections: {count}", "🔍 تعداد تشخیص‌ها: {count}"),
+    "shp_defects_head": ("shipment", "Found most:", "بیشترین موارد:"),
+    "shp_defect_line": ("shipment", "  • {name}: {count}", "  • {name}: {count}"),
+    "shp_rule": ("shipment", "Closed by the rule: {rule}", "بسته شده با قانون: {rule}"),
     # ---- rule messages (a rule's own "Message text" still wins)
     "rule_msg": ("rule", "🔔 {name}\n{reason}\n{time}", "🔔 {name}\n{reason}\n{time}"),
     "rule_end": ("rule", "✅ {name} is over\n{time} – {end}  ({minutes} min, {count} matches)",
                  "✅ {name}\nاز {time} تا {end}  ({minutes} دقیقه، {count} بار)"),
 }
 
-GROUPS = ["all", "full_shift", "full_period", "short", "problems", "production", "pictures", "stops", "rule"]
+GROUPS = ["all", "full_shift", "full_period", "short", "problems", "production", "pictures", "stops", "rule", "shipment"]
 MAX_LEN = 500
 _cache: Dict[str, Any] = {"t": 0.0, "v": {}}
 
@@ -94,9 +115,29 @@ def raw(key: str, fa: bool) -> str:
     return d[2] if fa else d[1]
 
 
+RLM = "‏"
+
+
+def _rtl_lines(s: str) -> str:
+    """4.0.515 — a Persian line whose first letter is Latin (or the invisible LTR mark around a
+    name like 12-Park-high) was laid out left to right in Bale / Telegram, so «بار» and
+    «دقیقه» came out in the wrong place. Such a line now starts with an invisible RTL mark."""
+    out = []
+    for line in s.split("\n"):
+        for c in line:
+            if c == RLM or "؀" <= c <= "ۿ" or "ﭐ" <= c <= "﻿":
+                break                                   # already starts right to left
+            if c == "‎" or c.isalpha():
+                line = RLM + line
+                break
+        out.append(line)
+    return "\n".join(out)
+
+
 def tx(key: str, fa: bool, **vals: Any) -> str:
     """The text of `key`, its {words} filled from vals (an unknown {word} stays as typed)."""
-    return re.sub(r"\{(\w+)\}", lambda m: str(vals[m.group(1)]) if m.group(1) in vals else m.group(0), raw(key, fa))
+    s = re.sub(r"\{(\w+)\}", lambda m: str(vals[m.group(1)]) if m.group(1) in vals else m.group(0), raw(key, fa))
+    return _rtl_lines(s) if fa else s
 
 
 def public() -> Dict[str, Any]:

@@ -63,16 +63,16 @@ def _rules(a: datetime, b: datetime) -> List[tuple]:
         return []
 
 
-def _top_pictures(a: datetime, b: datetime, n: int, fa: bool = True) -> Pics:
-    from services.notify import settings
+def _top_pictures(a: datetime, b: datetime, n: int, fa: bool = True, skip_live: bool = True) -> Pics:
+    from services.notify import settings, picture_caption
     n = min(n, settings()["max_pictures"])
     from services import shift_report as sr
     out: Pics = []
     try:
-        for im in sr.top_images(a, b, n) if n > 0 else []:
+        for im in sr.top_images(a, b, n, skip_live) if n > 0 else []:
             data = sr.photo_bytes(im["path"])
             if data:
-                out.append((data, "frame.jpg", tx("picture_caption", fa, name=lr.ltr(im['name']), reason=lr.ltr(im['reason']), time=f"{_local(im['ts']):%H:%M}")))
+                out.append((data, "frame.jpg", picture_caption(im, fa)))
     except Exception as e:
         logger.warning("report pictures failed: %s", e)
     return out
@@ -175,7 +175,7 @@ def t_production(a, b, fa, title, targets, n, shift) -> Tuple[Optional[str], Pic
 
 
 def t_pictures(a, b, fa, title, targets, n, shift) -> Tuple[Optional[str], Pics]:
-    pics = _top_pictures(a, b, max(1, n), fa)
+    pics = _top_pictures(a, b, max(1, n), fa, skip_live=False)   # the Pictures report: every event
     if not pics:
         return None, []
     return "\n".join(_head(title, a, b, fa)[:2] + [tx("pc_head", fa)]), pics
