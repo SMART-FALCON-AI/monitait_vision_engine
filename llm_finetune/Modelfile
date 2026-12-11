@@ -1,0 +1,10 @@
+# Ollama recipe for the fine-tuned MVE assistant.
+# Build (inside an ollama container with the outputs volume mounted at /out):
+#   ollama create mve-assistant -f /repo/llm_finetune/Modelfile  (after merge.py + convert_hf_to_gguf.py, see README)
+FROM /out/mve-assistant-q8_0.gguf
+
+# Greedy-like decoding: the assistant must copy numbers from tool results, not be creative.
+PARAMETER temperature 0
+# The MVE system prompt + tool list is about 2,000 tokens; up to 5 tool rounds follow it.
+PARAMETER num_ctx 8192
+PARAMETER stop <|im_end|>

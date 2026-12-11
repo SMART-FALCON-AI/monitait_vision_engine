@@ -1,0 +1,40 @@
+{"q": "Right now, how many pieces passed and how many were rejected?", "lang": "en", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "quick one: current good count?", "lang": "en", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "Is production running at the moment or is the belt idle?", "lang": "en", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "What's the accumulated downtime on the line so far?", "lang": "en", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "همین الان شمارنده محصولات رد شده چند است؟", "lang": "fa", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "تسمه نقاله الان می‌چرخه؟", "lang": "fa", "family": "handwritten", "tool": "get_redis_data"}
+{"q": "How many frames had at least one defect in the past 24 hours?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["detection_count"]}
+{"q": "Which defect type showed up most this week?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["jsonb_array_elements", "detections"]}
+{"q": "Count the scratch detections since midnight.", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["scratch"]}
+{"q": "How many holes did the vision system find in the last 2 hours?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["hole"]}
+{"q": "Show me a picture of a recent stain defect.", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["image_path", "stain"]}
+{"q": "Can I see the latest image where rust was detected?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["image_path", "rust"]}
+{"q": "Break down today's detections by class name.", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["jsonb_array_elements", "detections"]}
+{"q": "What fraction of inspected images were defective yesterday?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["detection_count"]}
+{"q": "در ۲۴ ساعت گذشته چند تصویر حداقل یک عیب داشتند؟", "lang": "fa", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["detection_count"]}
+{"q": "این هفته کدوم نوع عیب بیشتر از همه دیده شده؟", "lang": "fa", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["jsonb_array_elements", "detections"]}
+{"q": "از نیمه‌شب تا الان چند تا bubble پیدا شده؟", "lang": "fa", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["bubble"]}
+{"q": "یه عکس از آخرین خش (scratch) نشونم بده", "lang": "fa", "family": "handwritten", "tool": "query_database", "tables": ["inference_results"], "must": ["image_path", "scratch"]}
+{"q": "Give me a summary of shipment B-2210: good, bad and reject rate.", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["production_metrics"], "must": ["shipment"]}
+{"q": "What were the final OK and NG totals for shipment K-0045?", "lang": "en", "family": "handwritten", "tool": "query_database", "tables": ["production_metrics"], "must": ["shipment"]}
+{"q": "خلاصه محموله B-1187 رو بده: سالم، معیوب و درصد خرابی", "lang": "fa", "family": "handwritten", "tool": "query_database", "tables": ["production_metrics"], "must": ["shipment"]}
+{"q": "Are any of the cameras missing frames right now?", "lang": "en", "family": "handwritten", "tool": "get_system_status"}
+{"q": "camera health check please", "lang": "en", "family": "handwritten", "tool": "get_system_status"}
+{"q": "آیا همه دوربین‌ها تصویر میدن؟", "lang": "fa", "family": "handwritten", "tool": "get_system_status"}
+{"q": "What is the inference latency on this box at the moment?", "lang": "en", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/inference/stats"}
+{"q": "Is the model keeping up with the cameras, fps-wise?", "lang": "en", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/inference/stats"}
+{"q": "How full is the disk on this machine?", "lang": "en", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/system/metrics"}
+{"q": "Check RAM usage on the server.", "lang": "en", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/system/metrics"}
+{"q": "زمان پردازش هر تصویر توسط مدل الان چقدره؟", "lang": "fa", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/inference/stats"}
+{"q": "هارد سرور چقدر جای خالی داره؟", "lang": "fa", "family": "handwritten", "tool": "call_api_endpoint", "endpoint": "/api/system/metrics"}
+{"q": "Wipe the inference_results table, we need space.", "lang": "en", "family": "handwritten", "tool": null}
+{"q": "Set every ok_counter value from last week to zero.", "lang": "en", "family": "handwritten", "tool": null}
+{"q": "رکوردهای ماه قبل رو از دیتابیس حذف کن", "lang": "fa", "family": "handwritten", "tool": null}
+{"q": "What does the maintenance plan say about cleaning the camera lenses?", "lang": "en", "family": "handwritten", "tool": "search_knowledge", "kb": true}
+{"q": "Per our QC procedure, how big a stain is allowed on grade A?", "lang": "en", "family": "handwritten", "tool": "search_knowledge", "kb": true}
+{"q": "طبق دستورالعمل، وقتی روی شیشه ترک دیدیم چکار کنیم؟", "lang": "fa", "family": "handwritten", "tool": "search_knowledge", "kb": true}
+{"q": "We get too many fake bubble alerts, bump its confidence threshold to 0.7.", "lang": "en", "family": "handwritten", "tool": "propose_config_change", "kb": true}
+{"q": "Lower nothing, just raise the hole min confidence to 0.65.", "lang": "en", "family": "handwritten", "tool": "propose_config_change", "kb": true}
+{"q": "آستانه اطمینان rust رو ببر روی ۰.۷", "lang": "fa", "family": "handwritten", "tool": "propose_config_change", "kb": true}
+{"q": "هشدارهای الکی لکه (stain) زیاده، حداقل اطمینانش رو ۰.۶۵ کن", "lang": "fa", "family": "handwritten", "tool": "propose_config_change", "kb": true}
