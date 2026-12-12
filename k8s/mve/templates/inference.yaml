@@ -1,0 +1,92 @@
+{{- range $name, $svc := .Values.inference }}
+{{- if $svc.enabled }}
+{{- $full := printf "%s-inference" $name }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- include "mve.labels" $ | nindent 4 }}
+spec:
+  selector:
+    app: {{ $full }}
+  ports:
+    - port: {{ $svc.port }}
+      targetPort: {{ $svc.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $full }}
+  labels:
+    {{- include "mve.labels" $ | nindent 4 }}
+spec:
+  replicas: {{ $svc.replicas }}
+  selector:
+    matchLabels:
+      app: {{ $full }}
+  template:
+    metadata:
+      labels:
+        app: {{ $full }}
+    spec:
+      {{- with $.Values.mve.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $name }}
+          image: {{ $svc.image }}:{{ $svc.tag }}
+          imagePullPolicy: {{ $.Values.image.pullPolicy }}
+          command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", {{ $svc.port | quote }}, "--workers", {{ $svc.workers | quote }}]
+          env:
+            {{- range $k, $v := $svc.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          ports:
+            - containerPort: {{ $svc.port }}
+          readinessProbe:
+            {{- if $svc.healthPath }}
+            httpGet:
+              path: {{ $svc.healthPath }}
+              port: {{ $svc.port }}
+            {{- else }}
+            tcpSocket:
+              port: {{ $svc.port }}
+            {{- end }}
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            {{- include "mve.gpu" $svc | nindent 12 }}
+            {{- with $svc.resources }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          volumeMounts:
+            - name: shm
+              mountPath: /dev/shm
+            {{- if $svc.weights }}
+            - name: weights
+              mountPath: /weights
+            {{- end }}
+            {{- if $svc.baselines }}
+            - name: baselines
+              mountPath: /baselines
+            {{- end }}
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $svc.shmSize }}
+        {{- if $svc.weights }}
+        - name: weights
+          {{- include "mve.volume" (dict "root" $ "name" "weights" "dir" "volumes/weights") | nindent 10 }}
+        {{- end }}
+        {{- if $svc.baselines }}
+        - name: baselines
+          {{- include "mve.volume" (dict "root" $ "name" "anomaly-baselines" "dir" "volumes/anomaly_baselines") | nindent 10 }}
+        {{- end }}
+{{- end }}
+{{- end }}

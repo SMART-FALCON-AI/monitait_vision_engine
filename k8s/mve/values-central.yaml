@@ -1,0 +1,45 @@
+# Profile: a cluster without cameras or ejector hardware (central dashboards, AI trainer,
+# knowledge base). MVE runs unprivileged; inference scales out behind one Service.
+#
+#   helm upgrade --install mve ./k8s/mve -n mve --create-namespace -f ./k8s/mve/values-central.yaml
+#
+# Note: the shared weights volume is ReadWriteOnce. With yolo replicas on several nodes,
+# set persistence.storageClass to a ReadWriteMany class (NFS, Longhorn RWX) or bake the
+# weights into the yolo image.
+
+mve:
+  privileged: false
+  hostDev: false
+  service:
+    type: LoadBalancer
+    port: 80
+  env:
+    SERIAL_MODE: "none"
+
+persistence:
+  mode: pvc
+  storageClass: ""
+  rawImages: 500Gi
+  timescaledb: 500Gi
+
+inference:
+  yolo:
+    enabled: true
+    gpu: true
+    replicas: 2
+    workers: 2
+  math:
+    enabled: true
+    gpu: false
+  anomaly:
+    enabled: true
+
+knowledge:
+  enabled: true
+ocr:
+  enabled: true
+ollama:
+  enabled: false
+
+dnsCompat:
+  enabled: true

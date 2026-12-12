@@ -1,0 +1,182 @@
+{{- if .Values.knowledge.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: knowledge
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: knowledge
+  ports:
+    - port: {{ .Values.knowledge.port }}
+      targetPort: {{ .Values.knowledge.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: knowledge
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: knowledge
+  template:
+    metadata:
+      labels:
+        app: knowledge
+    spec:
+      {{- with .Values.mve.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: knowledge
+          image: {{ .Values.knowledge.image }}:{{ .Values.knowledge.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", {{ .Values.knowledge.port | quote }}, "--workers", "1"]
+          env:
+            - name: KB_PORT
+              value: {{ .Values.knowledge.port | quote }}
+            - name: PG_HOST
+              value: timescaledb
+            - name: PG_DB
+              value: {{ .Values.timescaledb.database | quote }}
+            - name: PG_USER
+              value: {{ .Values.timescaledb.user | quote }}
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.timescaledb.existingSecret | default "mve-timescaledb" }}
+                  key: POSTGRES_PASSWORD
+            - name: REDIS_HOST
+              value: redis
+            - name: MVE_URL
+              value: http://mve:{{ .Values.mve.service.port }}
+            - name: OCR_URL
+              value: http://ocr:{{ .Values.ocr.port }}/api/v1/predict_image_file
+            {{- range $k, $v := .Values.knowledge.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          ports:
+            - containerPort: {{ .Values.knowledge.port }}
+          volumeMounts:
+            - name: kb-storage
+              mountPath: /kb_storage
+            - name: kb-inbox
+              mountPath: /inbox
+      volumes:
+        - name: kb-storage
+          {{- include "mve.volume" (dict "root" $ "name" "kb-storage" "dir" "volumes/kb_storage") | nindent 10 }}
+        - name: kb-inbox
+          {{- include "mve.volume" (dict "root" $ "name" "kb-inbox" "dir" "kb_inbox") | nindent 10 }}
+{{- end }}
+{{- if .Values.ocr.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ocr
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: ocr
+  ports:
+    - port: {{ .Values.ocr.port }}
+      targetPort: {{ .Values.ocr.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ocr
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: ocr
+  template:
+    metadata:
+      labels:
+        app: ocr
+    spec:
+      {{- with .Values.mve.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ocr
+          image: {{ .Values.ocr.image }}:{{ .Values.ocr.tag }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", {{ .Values.ocr.port | quote }}, "--workers", "1"]
+          env:
+            - name: BASE_URL
+              value: /api/v1
+          ports:
+            - containerPort: {{ .Values.ocr.port }}
+          volumeMounts:
+            - name: models
+              mountPath: /root/.EasyOCR
+      volumes:
+        - name: models
+          {{- include "mve.volume" (dict "root" $ "name" "ocr-models" "dir" "volumes/ocr_models") | nindent 10 }}
+{{- end }}
+{{- if .Values.ollama.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ollama
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: ollama
+  ports:
+    - port: {{ .Values.ollama.port }}
+      targetPort: {{ .Values.ollama.port }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ollama
+  labels:
+    {{- include "mve.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: ollama
+  template:
+    metadata:
+      labels:
+        app: ollama
+    spec:
+      {{- with .Values.mve.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: ollama
+          image: {{ .Values.ollama.image }}
+          ports:
+            - containerPort: {{ .Values.ollama.port }}
+          resources:
+            {{- include "mve.gpu" .Values.ollama | nindent 12 }}
+          volumeMounts:
+            - name: models
+              mountPath: /root/.ollama
+      volumes:
+        - name: models
+          {{- include "mve.volume" (dict "root" $ "name" "ollama" "dir" "volumes/ollama") | nindent 10 }}
+{{- end }}

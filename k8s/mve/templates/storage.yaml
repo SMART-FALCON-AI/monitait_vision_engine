@@ -1,0 +1,25 @@
+{{- if eq .Values.persistence.mode "pvc" }}
+{{- $p := .Values.persistence }}
+{{- $vols := dict "raw-images" $p.rawImages "cold-queue" $p.coldQueue "weights" $p.weights "state" $p.state "redis" $p.redis }}
+{{- if .Values.inference.anomaly.enabled }}{{ $_ := set $vols "anomaly-baselines" $p.anomalyBaselines }}{{ end }}
+{{- if .Values.knowledge.enabled }}{{ $_ := set $vols "kb-storage" $p.kbStorage }}{{ $_ := set $vols "kb-inbox" $p.kbInbox }}{{ end }}
+{{- if .Values.ocr.enabled }}{{ $_ := set $vols "ocr-models" $p.ocrModels }}{{ end }}
+{{- if .Values.ollama.enabled }}{{ $_ := set $vols "ollama" $p.ollama }}{{ end }}
+{{- range $name, $size := $vols }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mve-{{ $name }}
+  labels:
+    {{- include "mve.labels" $ | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with $p.storageClass }}
+  storageClassName: {{ . }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $size }}
+{{- end }}
+{{- end }}

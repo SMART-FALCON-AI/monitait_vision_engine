@@ -1,0 +1,37 @@
+# Profile: one factory PC with cameras, the serial ejector board and a GPU.
+# The nearest equivalent of docker-compose.yml on a site (deploy/start.py's Linux defaults).
+#
+#   helm upgrade --install mve ./k8s/mve -n mve --create-namespace \
+#     -f ./k8s/mve/values-edge.yaml --set site=shoga \
+#     --set mve.nodeSelector."kubernetes\.io/hostname"=<node-name>
+
+mve:
+  privileged: true
+  hostDev: true
+  service:
+    type: LoadBalancer
+    port: 80
+  # wheelsHostPath: /home/vteam/projects/mve/wheels      # pypylon for Basler cameras
+
+persistence:
+  mode: hostPath
+  hostPathRoot: /mnt/SSD-RESERVE/mve     # same disk the compose DATA_ROOT uses
+
+redis:
+  maxMemoryMb: 256
+
+inference:
+  yolo:
+    enabled: true
+    gpu: true
+    replicas: 1
+    workers: 2
+    shmSize: 2Gi
+  math:
+    enabled: true
+    gpu: false                             # one GPU per pod by default; see values.yaml
+  anomaly:
+    enabled: true
+
+dnsCompat:
+  enabled: true

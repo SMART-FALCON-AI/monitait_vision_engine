@@ -1,0 +1,14 @@
+MVE {{ include "mve.tag" . }} installed in namespace {{ .Release.Namespace }}.
+
+Watch it come up:
+  kubectl -n {{ .Release.Namespace }} get pods -w
+
+Status page:
+{{- if eq .Values.mve.service.type "LoadBalancer" }}
+  http://<node-ip>:{{ .Values.mve.service.port }}/status
+{{- else }}
+  kubectl -n {{ .Release.Namespace }} port-forward svc/mve 8080:{{ .Values.mve.service.port }}   then http://localhost:8080/status
+{{- end }}
+
+Persistence mode: {{ .Values.persistence.mode }}{{ if eq .Values.persistence.mode "hostPath" }} under {{ .Values.persistence.hostPathRoot }}{{ end }}
+Hardware access: privileged={{ .Values.mve.privileged }}, /dev mounted={{ .Values.mve.hostDev }}

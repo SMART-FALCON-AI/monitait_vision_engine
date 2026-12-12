@@ -1,0 +1,55 @@
+# Profile: throwaway test on a laptop, one k3s node inside Docker (see k8s/local/up.sh).
+# No cameras, no GPU, images built locally and imported into the node.
+# yolo_inference is left out: its local image is 26 GB. anomaly_inference stands in for it.
+
+image:
+  registry: ""
+  mve: monitait/mve
+  tag: "4.0.526"
+  pullPolicy: IfNotPresent
+
+mve:
+  privileged: false
+  hostDev: false
+  service:
+    type: LoadBalancer         # k3s servicelb binds node port 80; up.sh maps it to localhost:8081
+    port: 80
+  env:
+    SERIAL_MODE: "none"
+  resources:
+    limits:
+      memory: 2Gi
+
+persistence:
+  mode: pvc
+  rawImages: 5Gi
+  coldQueue: 2Gi
+  weights: 1Gi
+  state: 100Mi
+  redis: 200Mi
+  timescaledb: 5Gi
+  anomalyBaselines: 500Mi
+
+redis:
+  maxMemoryMb: 64
+
+inference:
+  yolo:
+    enabled: false
+  math:
+    enabled: false
+  anomaly:
+    enabled: true
+    image: anomaly_inference
+    tag: "4.0.526"
+    gpu: false
+
+knowledge:
+  enabled: false
+ocr:
+  enabled: false
+ollama:
+  enabled: false
+
+dnsCompat:
+  enabled: true

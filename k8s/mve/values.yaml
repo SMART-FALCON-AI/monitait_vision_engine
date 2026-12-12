@@ -1,0 +1,161 @@
+# Default values for the MVE chart.
+#
+# Pick a profile on top of these defaults:
+#   values-edge.yaml     one factory PC with cameras and the ejector board (like compose on a site)
+#   values-central.yaml  a cluster without cameras (dashboards, AI trainer, knowledge base)
+#   values-local.yaml    a throwaway test on a laptop (k8s/local/up.sh)
+#
+# Service names are the compose names with "-" instead of "_" (Kubernetes does not allow "_"):
+#   redis, timescaledb, yolo-inference, math-inference, anomaly-inference, knowledge, ocr, ollama
+# dnsCompat below keeps the old underscore names resolving as well.
+
+site: ""                       # free text, shown as a label on every object
+
+image:
+  registry: registry.monitait.com/monitait   # "" = use images already present on the node
+  mve: mve
+  tag: ""                      # "" = Chart.appVersion
+  pullPolicy: IfNotPresent
+
+mve:
+  # Hardware access (compose: privileged + /dev:/dev). Needed for USB cameras, the serial
+  # ejector board and the barcode scanner. Turn both off where there is no hardware.
+  privileged: true
+  hostDev: true
+  # Pin the MVE pod to the node that has the cameras, e.g. {kubernetes.io/hostname: vteam12}
+  nodeSelector: {}
+  service:
+    type: LoadBalancer         # k3s binds this to the node's port 80 (like compose "80:5050")
+    port: 80
+  coldQueue:
+    maxBytes: "5368709120"     # 5 GB
+    maxAgeSeconds: "600"
+  kbUrl: http://knowledge:4445
+  yoloUrl: http://yolo-inference:4442/v1/object-detection/yolov5s/detect/
+  env: {}                      # extra environment variables for MVE, e.g. MVE_LIMIT_CONCURRENCY: "8"
+  # Offline wheels dir (pypylon for Basler cameras). hostPath on the node; "" = not mounted.
+  wheelsHostPath: ""
+  probes: true                 # liveness = /api/health/watchdog (same rule as compose), readiness = /health
+  resources: {}
+  #  limits: {memory: 4Gi}
+
+persistence:
+  mode: pvc                    # pvc | hostPath
+  storageClass: ""             # "" = cluster default (k3s: local-path)
+  hostPathRoot: /mnt/SSD-RESERVE/mve   # used when mode = hostPath (compose DATA_ROOT)
+  rawImages: 100Gi
+  coldQueue: 10Gi
+  weights: 10Gi
+  state: 1Gi
+  redis: 1Gi
+  timescaledb: 100Gi
+  anomalyBaselines: 5Gi
+  kbStorage: 20Gi
+  kbInbox: 5Gi
+  ocrModels: 2Gi
+  ollama: 20Gi
+
+timescaledb:
+  image: timescale/timescaledb:latest-pg15
+  user: monitaqc               # existing DB name and user, unchanged
+  database: monitaqc
+  password: monitaqc2024
+  existingSecret: ""           # name of a Secret with key POSTGRES_PASSWORD; overrides password
+  resources: {}
+
+redis:
+  image: redis:7-alpine
+  maxMemoryMb: 256
+  resources: {}
+
+# Inference services. MVE calls them over HTTP per frame, so none of them block MVE's boot.
+# One pod gets one whole GPU with the default NVIDIA device plugin. Compose shared the GPU
+# between yolo, math and ollama; to do the same here enable GPU time-slicing in the device
+# plugin, or give the GPU to yolo only (the default below; math falls back to CPU).
+inference:
+  yolo:
+    enabled: true
+    image: yolo_inference      # proprietary, loaded on the node by hand, never from a registry
+    tag: latest
+    port: 4442
+    replicas: 1
+    workers: 2
+    gpu: true
+    shmSize: 2Gi
+    weights: true              # mount the shared weights volume at /weights
+    env:
+      YOLO_CONF_THRESHOLD: "0.3"
+      YOLO_IOU_THRESHOLD: "0.4"
+    resources: {}
+  math:
+    enabled: true
+    image: math_inference
+    tag: latest
+    port: 4443
+    replicas: 1
+    workers: 1
+    gpu: false
+    shmSize: 512Mi
+    env:
+      MATH_TILES_X: "1"
+      MATH_TILES_Y: "1"
+      MATH_BANDS: "1"
+      MATH_FFT_TOP_K: "1"
+      MATH_FLAT_FIELD_ENABLE: "false"
+      MATH_SPACING_ENABLE: "false"
+      MATH_BLOBS_ENABLE: "false"
+      MATH_LOCAL_TOPK: "8"
+    resources: {}
+  anomaly:
+    enabled: true
+    image: anomaly_inference
+    tag: latest
+    port: 4444
+    replicas: 1                # keep 1: the baseline cache is per process
+    workers: 1
+    gpu: false
+    shmSize: 256Mi
+    baselines: true            # mount the baselines volume at /baselines
+    healthPath: /v1/anomaly-detection/anomaly_v1/health
+    env:
+      ANOMALY_Z_THRESHOLD: "3.0"
+      ANOMALY_WORK_W: "320"
+      ANOMALY_WORK_H: "180"
+      ANOMALY_MIN_AREA_WORK: "60"
+      ANOMALY_MAX_BBOXES: "32"
+    resources: {}
+
+# Knowledge base (compose profile "knowledge") and its optional embedding model (profile "embeddings").
+knowledge:
+  enabled: false
+  image: monitait_knowledge
+  tag: latest
+  port: 4445
+  env:
+    KB_LOG_LEVEL: INFO
+    KB_OCR_ENABLED: "true"
+    KB_EMBED_PROVIDER: hash
+    KB_EMBED_MODEL: bge-m3
+    KB_EMBED_BASE_URL: ""
+    KB_EMBED_API_KEY: ""
+    KB_EMBED_DIM: "1024"
+    KB_WORKERS: "2"
+    KB_INBOX_ENABLED: "true"
+    KB_MCP_ENABLED: "true"
+    KB_MCP_ALLOW_WRITE: "false"
+    KB_MCP_FEDERATION_ENABLED: "true"
+ocr:
+  enabled: false
+  image: monitait_ocr
+  tag: latest
+  port: 8000
+ollama:
+  enabled: false
+  image: ollama/ollama:latest
+  port: 11434
+  gpu: true
+
+# CoreDNS aliases so the compose hostnames with "_" still resolve (k3s "coredns-custom" ConfigMap).
+# On other distributions add the same rewrite rules to the CoreDNS Corefile by hand.
+dnsCompat:
+  enabled: true

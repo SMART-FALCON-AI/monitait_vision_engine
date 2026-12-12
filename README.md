@@ -106,7 +106,8 @@ MonitaQC/
 │   ├── start.sh               #   Linux launcher (calls start.py)
 │   └── start.bat              #   Windows launcher (calls start.py)
 ├── setup.sh                   # Interactive installer (sudo bash setup.sh)
-└── docker-compose.yml         # Service orchestration
+├── docker-compose.yml         # Service orchestration (default)
+└── k8s/                       # Same services as a Helm chart, for sites that run Kubernetes
 ```
 
 ## Getting Started
@@ -187,6 +188,19 @@ sudo bash setup.sh
 `setup.sh` can also be double-clicked in the Ubuntu file manager
 (right-click → **Run as a Program**) — it re-launches itself in a
 terminal and prompts for your sudo password.
+
+### Kubernetes (optional)
+
+Docker Compose is the default. A site that already runs Kubernetes can install the
+same services from the Helm chart in [`k8s/`](k8s/README.md) instead:
+
+```bash
+helm upgrade --install mve ./k8s/mve -n mve --create-namespace -f ./k8s/mve/values-edge.yaml
+```
+
+`values-edge.yaml` is one PC with cameras and a GPU (the compose equivalent);
+`values-central.yaml` is a cluster without cameras. See `k8s/README.md` for the
+differences (one GPU per pod, state files on a volume, service names without `_`).
 
 ## Configuration
 

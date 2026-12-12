@@ -1,0 +1,9 @@
+apiVersion: v2
+name: mve
+description: Monitait Vision Engine (MVE) on Kubernetes. Same services as docker-compose.yml, as a Helm chart.
+type: application
+# Chart version: bump when the templates change.
+version: 0.1.0
+# MVE version this chart was written against; used as the default image tag.
+appVersion: "4.0.526"
+keywords: [mve, vision, inspection]
