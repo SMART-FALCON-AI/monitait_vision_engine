@@ -5,6 +5,13 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.532] - 2026-12-16
+
+### Stop alerts give the real stop time
+- A rule like "stopped for more than 10 minutes" first holds 10 minutes after the stop began. The "over" message counted from the alert, so a 15-minute stop read "21:33 to 21:37, 3 minutes". It now counts from when the stop began (new `since` column on `rule_events`, filled for stop / no-data / camera-off rules), e.g. "21:22 to 21:37, 15 minutes".
+- Line and watcher rules end with the new editable text `rule_end_span`, without "N times" (that was only the number of checks while the rule held).
+- The period report's event minutes use the same real start.
+
 ## [4.0.531] - 2026-12-15
 
 ### Readable 2-hour report in Bale

@@ -62,6 +62,8 @@ def _schema() -> None:
             started TIMESTAMPTZ NOT NULL, last TIMESTAMPTZ NOT NULL, ended TIMESTAMPTZ,
             matches INTEGER NOT NULL DEFAULT 1, score DOUBLE PRECISION, images JSONB);""")
     _x("CREATE INDEX IF NOT EXISTS ix_rule_events_pid ON rule_events(pid, started DESC);")
+    # 4.0.532 — when the thing itself began: "stopped > 10 min" first matches 10 min after the stop began
+    _x("ALTER TABLE rule_events ADD COLUMN IF NOT EXISTS since TIMESTAMPTZ;")
     _x("CREATE TABLE IF NOT EXISTS notify_sent (item TEXT NOT NULL, key TEXT NOT NULL, ts TIMESTAMPTZ NOT NULL, "
        "PRIMARY KEY (item, key));")
     _ready = True
@@ -338,7 +340,8 @@ def save_config(data: Dict[str, Any]) -> Dict[str, Any]:
 
 # ---------------------------------------------------------------- rule events
 def record_match(p: Dict[str, Any], t: datetime, reason: str, score: float, images: List[str],
-                 gap_s: Optional[float] = None, last: Optional[datetime] = None, n: int = 1) -> None:
+                 gap_s: Optional[float] = None, last: Optional[datetime] = None, n: int = 1,
+                 since: Optional[datetime] = None) -> None:
     """A run of `n` matches from t to last: continue the rule's open event or start a new one."""
     _schema()
     gap_s = settings()["event_end_min"] * 60 if gap_s is None else gap_s
@@ -354,8 +357,20 @@ def record_match(p: Dict[str, Any], t: datetime, reason: str, score: float, imag
         return
     if r:
         _x("UPDATE rule_events SET ended=last WHERE id=%s", (r[0],))
-    _x("INSERT INTO rule_events (pid, name, reason, started, last, score, images, matches) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-       (pid, str(p.get("name") or ""), reason[:300], t, last, score, json.dumps(images[:12]), n))
+    _x("INSERT INTO rule_events (pid, name, reason, started, last, score, images, matches, since) "
+       "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+       (pid, str(p.get("name") or ""), reason[:300], t, last, score, json.dumps(images[:12]), n, since))
+
+
+_SPAN = ("stop_min", "silent_min", "off_min")
+
+
+def _since(rules, now: datetime) -> Optional[datetime]:
+    """A rule on "minutes stopped / silent / off" holds only after that many minutes: the stop began earlier."""
+    from services import line_metrics as lm
+    m = [lm.current(r) for r in rules if r.get("metric") in _SPAN and r.get("op") == "greater"]
+    m = [v for v in m if v is not None and 0 < v < 2880]
+    return now - timedelta(minutes=max(m)) if m else None
 
 
 def close_events(now: datetime, seen_until: Optional[datetime]) -> None:
@@ -385,7 +400,8 @@ def metric_pass(procedures, now: datetime) -> None:
                 unknown.add(pid)
             continue
         live.add(pid)
-        record_match({"id": pid, "name": p.get("name")}, now, why[0].split(": ", 1)[-1] if why else "", 1.0, [], 1e9)
+        record_match({"id": pid, "name": p.get("name")}, now, why[0].split(": ", 1)[-1] if why else "", 1.0, [], 1e9,
+                     since=_since(rules, now))
     for eid, pid in _x("SELECT id, pid FROM rule_events WHERE ended IS NULL AND left(pid, 2) = 'm:'", fetch="all") or []:
         if pid not in live and pid not in unknown:
             _x("UPDATE rule_events SET ended=%s WHERE id=%s", (now, eid))
@@ -529,21 +545,25 @@ def rule_text(item: Dict[str, Any], ev: Dict[str, Any]) -> str:
     end = ev.get("ended") or ev["last"]
     from services.report_text import fa_reason, _rtl_lines
     reason = ev["reason"] or ""
+    # 4.0.532 — "over" counts from when the stop began, not from when the alert fired
+    began = ev["started"] if item["when"] == "rule" else (ev.get("since") or ev["started"])
     vals = {"name": lr.ltr(ev["name"]), "reason": fa_reason(reason) if fa else lr.ltr(reason),
-            "time": f"{_local(ev['started']):%H:%M}",
+            "time": f"{_local(began):%H:%M}",
             "end": f"{_local(end):%H:%M}", "count": ev.get("matches", 1),
-            "minutes": f"{max(0, (end - ev['started']).total_seconds() / 60):.0f}"}
+            "minutes": f"{max(0, (end - began).total_seconds() / 60):.0f}"}
     if item.get("text"):
         s = fill(item["text"], vals)
     elif item["when"] == "rule":
         s = fill(_raw("rule_msg", fa), vals)
+    elif str(ev.get("pid") or "").startswith("m:"):
+        s = fill(_raw("rule_end_span", fa), vals)        # line / watcher rule: "3 times" was just 3 checks
     else:
         s = fill(_raw("rule_end", fa), vals)
     # 4.0.523 — the alert started with a Latin name, so Bale laid the whole message out left to right
     return _rtl_lines(s) if fa else s
 
 
-_EV = "id, pid, name, reason, started, last, ended, matches, images"
+_EV = "id, pid, name, reason, started, last, ended, matches, images, since"
 
 
 def _event(r) -> Dict[str, Any]:
@@ -702,7 +722,7 @@ def rule_counts(a: datetime, b: datetime) -> List[tuple]:
     """(rule, how many events, total minutes) that started in the period."""
     _schema()
     return [(r[0], int(r[1]), float(r[2] or 0) / 60) for r in
-            _x("SELECT name, COUNT(*), SUM(EXTRACT(epoch FROM COALESCE(ended, last) - started)) FROM rule_events "
+            _x("SELECT name, COUNT(*), SUM(EXTRACT(epoch FROM COALESCE(ended, last) - COALESCE(since, started))) FROM rule_events "
                "WHERE started >= %s AND started < %s GROUP BY name ORDER BY 2 DESC", (a, b), "all") or []]
 
 
