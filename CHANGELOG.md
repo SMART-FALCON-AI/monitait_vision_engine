@@ -5,6 +5,13 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.530] - 2026-12-15
+
+### Report keeps idle stations
+- The 2-hour / daily report no longer drops a station that counted nothing in the period: it is listed with zeros. Only watchers that sent nothing in the last 24 hours (retired duplicates) are left out.
+- Camera table cells show the percent change versus the prior period instead of the count.
+- Line names in the line table no longer carry hidden direction marks that broke the column width.
+
 ## [4.0.529] - 2026-12-15
 
 ### Report tables: LTR fix, line OEE table, camera matrix

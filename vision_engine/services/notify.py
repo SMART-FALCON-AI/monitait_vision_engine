@@ -671,7 +671,7 @@ def _camera_count_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
                 curr, prev = matrix[line][t]
                 if prev > 0:
                     diff = (curr - prev) / prev * 100
-                    row.append(f"{'▲' if diff >= 0 else '▼'}{curr:,}")
+                    row.append(f"{'▲' if diff >= 0 else '▼'}{abs(diff):.0f}%")
                 else:
                     row.append(f"{curr:,}")
             else:
@@ -689,13 +689,13 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
     day = _jalali(la.year, la.month, la.day) if fa else f"{la:%Y-%m-%d}"
     out = [title[0] if fa else title[1], tx("date_line", fa, day=day, **{"from": f"{la:%H:%M}", "to": f"{lb:%H:%M}"}), ""]
     entries, some = [], False
+    seen = {r[0] for r in _x("SELECT DISTINCT register_id FROM watcher_metrics WHERE ts >= %s AND ts < %s",
+                             (b - timedelta(hours=24), b), "all") or []}
     for reg, nm in lr.watchers():
-        if targets and reg not in targets:
+        if (targets and reg not in targets) or reg not in seen:
             continue
         ok, ng = lr.totals(reg, a, b)
-        if ok + ng <= 0:
-            continue
-        some = True
+        some = some or ok + ng > 0
         p_ok, _n = lr.totals(reg, a - (b - a), a)
         sp = (ok + ng) / ((b - a).total_seconds() / 60)
         change = "—"
@@ -738,7 +738,7 @@ def line_oee_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
         q, o = ln.get("quality"), ln.get("oee")
         q_str = f"{q * 100:.0f}%" if q is not None else "—"
         oee_str = f"{o * 100:.0f}%" if o is not None else "—"
-        rows.append((lr.ltr(ln.get("name") or ""), f"{ln['input']:,.0f}",
+        rows.append((ln.get("name") or "", f"{ln['input']:,.0f}",
                      f"{float(ln.get('output') or 0):,.0f}", q_str, oee_str))
     if not rows:
         return []
