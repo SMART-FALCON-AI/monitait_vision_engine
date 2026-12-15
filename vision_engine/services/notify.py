@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from services import line_reports as lr
-from services.report_text import raw as _raw, tx
+from services.report_text import raw as _raw, tx, trend
 
 logger = logging.getLogger(__name__)
 
@@ -413,20 +413,21 @@ def fill(text: str, vals: Dict[str, Any]) -> str:
 def _to_channel(ch: Dict[str, Any], text: str, photos: List[Tuple[bytes, str, str]]) -> Tuple[bool, Optional[str]]:
     from services.messaging import log_notification, send_photo, send_text
     to = dict(token=ch.get("bot_token") or "", chat_id=str(ch.get("chat_id") or ""), base_url=ch.get("base_url") or "")
+    pm = "HTML" if "<pre>" in text else None
     rest = list(photos)
     if rest and not rest[0][2] and len(text) <= 900:
-        ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, **to)
+        ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, parse_mode=pm, **to)
         if not ok:
             # 4.0.520 — say why (it was silent), and try the picture once more before giving it up
             logger.warning("notification picture refused (%s), trying again: %s", ch.get("name"), info.get("error"))
             time.sleep(3)
-            ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, **to)
+            ok, info = send_photo(photo=rest[0][0], filename=rest[0][1], caption=text, parse_mode=pm, **to)
         rest = rest[1:]
         if not ok:                                         # a picture must never cost the message
             logger.warning("notification picture refused again, sending the text only: %s", info.get("error"))
-            ok, info = send_text(text=text, **to)
+            ok, info = send_text(text=text, parse_mode=pm, **to)
     else:
-        ok, info = send_text(text=text, **to)
+        ok, info = send_text(text=text, parse_mode=pm, **to)
     err = None if ok else str(info.get("error"))[:300]
     if ok:
         for b, fn, cap in rest:
@@ -526,14 +527,20 @@ def rule_images(item: Dict[str, Any], imgs: List[str], t: datetime) -> List[Tupl
 def rule_text(item: Dict[str, Any], ev: Dict[str, Any]) -> str:
     fa = item.get("lang") != "en"
     end = ev.get("ended") or ev["last"]
-    vals = {"name": lr.ltr(ev["name"]), "reason": lr.ltr(ev["reason"] or ""), "time": f"{_local(ev['started']):%H:%M}",
+    from services.report_text import fa_reason, _rtl_lines
+    reason = ev["reason"] or ""
+    vals = {"name": lr.ltr(ev["name"]), "reason": fa_reason(reason) if fa else lr.ltr(reason),
+            "time": f"{_local(ev['started']):%H:%M}",
             "end": f"{_local(end):%H:%M}", "count": ev.get("matches", 1),
             "minutes": f"{max(0, (end - ev['started']).total_seconds() / 60):.0f}"}
     if item.get("text"):
-        return fill(item["text"], vals)
-    if item["when"] == "rule":
-        return fill(_raw("rule_msg", fa), vals)
-    return fill(_raw("rule_end", fa), vals)
+        s = fill(item["text"], vals)
+    elif item["when"] == "rule":
+        s = fill(_raw("rule_msg", fa), vals)
+    else:
+        s = fill(_raw("rule_end", fa), vals)
+    # 4.0.523 — the alert started with a Latin name, so Bale laid the whole message out left to right
+    return _rtl_lines(s) if fa else s
 
 
 _EV = "id, pid, name, reason, started, last, ended, matches, images"
@@ -580,6 +587,100 @@ def _bounds(hours: int, now: datetime) -> Tuple[datetime, datetime]:
     return e - timedelta(hours=hours), e
 
 
+LTR = "‎"   # LEFT-TO-RIGHT MARK — forces LTR rendering inside <pre> blocks in Bale
+
+
+def _html_e(s: str) -> str:
+    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _pre_table(headers: tuple, rows: list, left_cols: set = None) -> str:
+    """Monospace <pre> table; LTR mark on every line prevents RTL flip in Bale."""
+    if left_cols is None:
+        left_cols = {0}
+    all_rows = [headers] + [tuple(str(v) for v in r) for r in rows]
+    widths = [max(len(r[i]) for r in all_rows) for i in range(len(headers))]
+
+    def _fmt(r: tuple) -> str:
+        parts = [_html_e(r[i]).ljust(widths[i]) if i in left_cols else _html_e(r[i]).rjust(widths[i])
+                 for i in range(len(headers))]
+        return LTR + " │ ".join(parts)
+
+    sep = LTR + "─" * (sum(widths) + (len(headers) - 1) * 3)
+    lines = [_fmt(headers), sep] + [_fmt(r) for r in all_rows[1:]]
+    return "<pre>" + "\n".join(lines) + "</pre>"
+
+
+def _watcher_table_html(entries: list, fa: bool) -> str:
+    """entries: list of (name, good, bad, waste%, change, stop_min, loss)"""
+    H = ("ایستگاه", "سالم", "معیوب", "درصد", "تغییر", "توقف(د)", "تلفات") if fa else \
+        ("Station", "Good", "Bad", "Waste", "Change", "Stop(m)", "Loss")
+    return _pre_table(H, entries)
+
+
+def _cam_classify(name: str):
+    """(line_str, type_key) where type_key ∈ {is, wave_n, wave_s, park_n, park_s}."""
+    m = re.search(r'-(\d+)$', name)
+    line = m.group(1) if m else None
+    if not line:
+        return None, None
+    if re.search(r'آی', name):
+        return line, 'is'
+    if re.search(r'شمالی', name) and re.search(r'لهر', name):
+        return line, 'wave_n'
+    if re.search(r'جنوبی', name) and re.search(r'لهر', name):
+        return line, 'wave_s'
+    if re.search(r'شمالی', name) and re.search(r'پارکینگ', name):
+        return line, 'park_n'
+    if re.search(r'جنوبی', name) and re.search(r'پارکینگ', name):
+        return line, 'park_s'
+    return line, None
+
+
+def _camera_count_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
+    """4.0.529 — camera detection matrix: rows = lines, cols = camera types."""
+    try:
+        rows = lr.camera_counts(a, b)
+    except Exception as e:
+        logger.warning("report: camera counts skipped: %s", e)
+        return []
+    if not rows:
+        return []
+
+    TYPE_KEYS = ['is', 'wave_n', 'wave_s', 'park_n', 'park_s']
+    TYPE_HEAD = (("آی اس", "لهر شمال", "لهر جنوب", "پارکینگ شمال", "پارکینگ جنوب") if fa else
+                 ("IS", "Wave N", "Wave S", "Park N", "Park S"))
+
+    matrix: dict = {}
+    for _cid, name, curr, prev in rows:
+        line, t = _cam_classify(name)
+        if line and t:
+            if line not in matrix:
+                matrix[line] = {}
+            matrix[line][t] = (curr, prev)
+
+    if not matrix:
+        return []
+
+    headers = (("خط",) if fa else ("Line",)) + TYPE_HEAD
+    table_rows = []
+    for line in sorted(matrix.keys()):
+        row = [f"خط-{line}" if fa else f"L-{line}"]
+        for t in TYPE_KEYS:
+            if t in matrix[line]:
+                curr, prev = matrix[line][t]
+                if prev > 0:
+                    diff = (curr - prev) / prev * 100
+                    row.append(f"{'▲' if diff >= 0 else '▼'}{curr:,}")
+                else:
+                    row.append(f"{curr:,}")
+            else:
+                row.append("-")
+        table_rows.append(tuple(row))
+
+    return [tx("cam_counts_head", fa), _pre_table(headers, table_rows), ""]
+
+
 def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], targets: Optional[List[str]] = None,
                 with_rules: bool = False) -> Optional[str]:
     from services.watcher_metrics import _jalali
@@ -587,7 +688,7 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
     la, lb = _local(a), _local(b)
     day = _jalali(la.year, la.month, la.day) if fa else f"{la:%Y-%m-%d}"
     out = [title[0] if fa else title[1], tx("date_line", fa, day=day, **{"from": f"{la:%H:%M}", "to": f"{lb:%H:%M}"}), ""]
-    some = False
+    entries, some = [], False
     for reg, nm in lr.watchers():
         if targets and reg not in targets:
             continue
@@ -597,19 +698,23 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
         some = True
         p_ok, _n = lr.totals(reg, a - (b - a), a)
         sp = (ok + ng) / ((b - a).total_seconds() / 60)
-        out.append(tx("watcher", fa, name=lr.ltr(nm)))
-        out.append(tx("p_counts", fa, good=f"{ok:,.0f}", bad=f"{ng:,.0f}", waste=lr.waste(ok, ng)))
-        out.append(tx("p_speed", fa, speed=f"{sp:.0f}"))
+        change = "—"
         if p_ok > 0:
-            ch = f"{'▲' if ok >= p_ok else '▼'} {abs(ok - p_ok) / p_ok * 100:.0f}%"
-            out.append(tx("against_period", fa, change=ch))
+            diff = (ok - p_ok) / p_ok * 100
+            change = f"{trend(ok >= p_ok)} {abs(diff):.0f}%"
         st = lr.stops(reg, a, b)
+        stop_m, loss = "-", "-"
         if st:
             m = sum((t - f).total_seconds() for f, t, _z in st) / 60
-            sm = settings()["stop_min"]
-            out.append(tx("p_stops", fa, stop_min=sm, count=len(st), minutes=f"{m:.0f}"))
+            stop_m = f"{m:.0f}"
+            if sp > 0:
+                loss = f"~{m * sp:,.0f}"
+        entries.append((nm, f"{ok:,.0f}", f"{ng:,.0f}", lr.waste(ok, ng), change, stop_m, loss))
+    if entries:
+        out.append(_watcher_table_html(entries, fa))
         out.append("")
     out += line_oee_lines(a, b, fa)
+    out += _camera_count_lines(a, b, fa)
     if with_rules:
         rows = rule_counts(a, b)
         if rows:
@@ -619,30 +724,26 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
 
 
 def line_oee_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
-    """4.0.521 — OEE of every line (two or more chained stations) over the report's own
-    period, the same numbers as the Hardware tab's line OEE for that window. Without a
-    target speed the OEE would only be the quality, so it says so instead of a number."""
+    """4.0.529 — line OEE as a <pre> table (two or more chained stations)."""
     from services import watcher_metrics as wm
     try:
         res = wm.compute_lines(int(a.timestamp() * 1000), int(b.timestamp() * 1000))
     except Exception as e:
         logger.warning("report: line OEE skipped: %s", e)
         return []
-    out = []
+    rows = []
     for ln in res.get("lines") or []:
         if len(ln.get("stations") or []) < 2 or not ln.get("input"):
             continue
         q, o = ln.get("quality"), ln.get("oee")
-        m = ln.get("missing") or []
-        lack = [tx(t, fa) for k, t in (("ideal_rate", "sh_target_speed"), ("downtime_percent", "sh_stop_time")) if k in m]
-        if lack or o is None:
-            oee = tx("line_oee_na", fa, missing=(" و " if fa else " and ").join(lack) or "—")
-        else:
-            oee = f"{o * 100:.0f}%"
-        out.append(tx("line_oee", fa, name=lr.ltr(ln.get("name") or ""),
-                      input=f"{ln['input']:,.0f}", output=f"{float(ln.get('output') or 0):,.0f}",
-                      quality=f"{q * 100:.0f}%" if q is not None else "—", oee=oee))
-    return [tx("line_oee_head", fa)] + out + [""] if out else []
+        q_str = f"{q * 100:.0f}%" if q is not None else "—"
+        oee_str = f"{o * 100:.0f}%" if o is not None else "—"
+        rows.append((lr.ltr(ln.get("name") or ""), f"{ln['input']:,.0f}",
+                     f"{float(ln.get('output') or 0):,.0f}", q_str, oee_str))
+    if not rows:
+        return []
+    H = ("خط", "ورودی", "خروجی", "کیفیت", "OEE") if fa else ("Line", "In", "Out", "Quality", "OEE")
+    return [tx("line_oee_head", fa), _pre_table(H, rows), ""]
 
 
 def rule_counts(a: datetime, b: datetime) -> List[tuple]:

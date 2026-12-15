@@ -5,6 +5,51 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.529] - 2026-12-15
+
+### Report tables: LTR fix, line OEE table, camera matrix
+- All `<pre>` tables now prefix each line with a Left-to-Right Mark (U+200E) so Bale renders columns correctly regardless of RTL content.
+- Line OEE section is now a `<pre>` table with columns: Line | In | Out | Quality | OEE (replaces the per-line bullet points).
+- Camera detection section is now a matrix table: rows = line numbers, columns = آی اس | لهر شمال | لهر جنوب | پارکینگ شمال | پارکینگ جنوب. Each cell shows the detection count with ▲/▼ vs the prior period.
+
+## [4.0.528] - 2026-12-15
+
+### 2-hour report as a table
+- The full (every-N-hours / daily) watcher section is now a monospace HTML table inside a `<pre>` block with columns: Station | Good | Bad | Waste% | Change | Stop(min) | Loss. Each row is one station; stop loss (stop minutes × average speed) is in the last column.
+- Notifications with a `<pre>` block are automatically sent with `parse_mode=HTML` so Bale/Telegram renders the monospace alignment correctly.
+- Camera detection counts (vs prior period) remain as a separate section below the table.
+
+## [4.0.527] - 2026-12-15
+
+### Stop-loss and camera counts in the 2-hour report
+- Each watcher's stop summary now includes an estimated unit loss: total stop minutes × average speed for that period (e.g. «تلفات توقف: معادل ~1,620 عدد»).
+- The 2-hour (and daily) full report now ends with a per-camera detection count section showing each camera's total detections for the period and the percentage change versus the prior period.
+
+## [4.0.526] - 2026-12-09
+
+### Rename cameras without touching them
+- New `POST /api/cameras/names` with `{"names": {"<camera id>": "<name>"}}` changes only camera names. The running name and the saved one change together. The camera is not opened, tested or reconnected. Renaming through `/api/cameras/save` needs the stream address and tests the camera again, which is risky on sites with fragile IP cameras.
+
+## [4.0.525] - 2026-12-09
+
+### OEE picture title starts in Persian
+- The Persian title of the OEE picture starts with «گزارش», so «OEE» stays at the start of the line when read right to left.
+
+## [4.0.524] - 2026-12-09
+
+### Green up, red down; Persian names in the OEE picture
+- "Compared with the period before" now shows 🟢▲ when it went up and 🔴▼ when it went down, in every report and in the shipment report.
+- The OEE table picture is drawn with a font that has Persian letters. Persian line and camera names showed as «?????» before. On a Persian site the table has Persian titles, runs right to left and has a Jalali date.
+
+## [4.0.523] - 2026-12-09
+
+### Persian alerts read right to left
+- In the «اتفاقات» list of a report, the count jumped to the other side of the rule name («1 :21-Lehr-low-warn بار رخ داد»). An invisible right-to-left mark after every Latin name keeps the number next to «بار».
+- A Persian rule alert started with a Latin rule name, so Bale showed the whole message left to right. It now starts right to left.
+- The reason in a Persian alert is now in Persian («توقف 10.5 دقیقه (بیشتر از 10 دقیقه)», «تعداد mouth: 163 (بیشتر از 60)») instead of «Idle time 10.5 min > 10 min».
+- The time line of an alert says «🕑 ساعت 13:28».
+- "Rule is over" messages start with 🔴 instead of ✅. A green tick next to "Line 11 idle" read as "idle is fine".
+
 ## [4.0.522] - 2026-12-08
 
 ### Alert pictures show the right camera; shift pictures say when
