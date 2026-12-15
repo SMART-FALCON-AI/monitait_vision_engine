@@ -587,35 +587,14 @@ def _bounds(hours: int, now: datetime) -> Tuple[datetime, datetime]:
     return e - timedelta(hours=hours), e
 
 
-LTR = "‎"   # LEFT-TO-RIGHT MARK — forces LTR rendering inside <pre> blocks in Bale
-
-
-def _html_e(s: str) -> str:
-    return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-def _pre_table(headers: tuple, rows: list, left_cols: set = None) -> str:
-    """Monospace <pre> table; LTR mark on every line prevents RTL flip in Bale."""
-    if left_cols is None:
-        left_cols = {0}
-    all_rows = [headers] + [tuple(str(v) for v in r) for r in rows]
-    widths = [max(len(r[i]) for r in all_rows) for i in range(len(headers))]
-
-    def _fmt(r: tuple) -> str:
-        parts = [_html_e(r[i]).ljust(widths[i]) if i in left_cols else _html_e(r[i]).rjust(widths[i])
-                 for i in range(len(headers))]
-        return LTR + " │ ".join(parts)
-
-    sep = LTR + "─" * (sum(widths) + (len(headers) - 1) * 3)
-    lines = [_fmt(headers), sep] + [_fmt(r) for r in all_rows[1:]]
-    return "<pre>" + "\n".join(lines) + "</pre>"
-
-
-def _watcher_table_html(entries: list, fa: bool) -> str:
-    """entries: list of (name, good, bad, waste%, change, stop_min, loss)"""
-    H = ("ایستگاه", "سالم", "معیوب", "درصد", "تغییر", "توقف(د)", "تلفات") if fa else \
-        ("Station", "Good", "Bad", "Waste", "Change", "Stop(m)", "Loss")
-    return _pre_table(H, entries)
+def _pct(curr: float, prev: float, color: bool) -> Optional[str]:
+    """Change against the previous period; a change that rounds to 0 % is green (steady is good)."""
+    if prev <= 0:
+        return None
+    d = (curr - prev) / prev * 100
+    if round(abs(d)) == 0:
+        return "🟢 0%" if color else "0%"
+    return f"{trend(d > 0)} {abs(d):.0f}%" if color else f"{'▲' if d > 0 else '▼'}{abs(d):.0f}%"
 
 
 def _cam_classify(name: str):
@@ -638,47 +617,25 @@ def _cam_classify(name: str):
 
 
 def _camera_count_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
-    """4.0.529 — camera detection matrix: rows = lines, cols = camera types."""
+    """4.0.531 — one line per production line: each camera type with its change vs the last period."""
     try:
         rows = lr.camera_counts(a, b)
     except Exception as e:
         logger.warning("report: camera counts skipped: %s", e)
         return []
-    if not rows:
-        return []
-
-    TYPE_KEYS = ['is', 'wave_n', 'wave_s', 'park_n', 'park_s']
-    TYPE_HEAD = (("آی اس", "لهر شمال", "لهر جنوب", "پارکینگ شمال", "پارکینگ جنوب") if fa else
-                 ("IS", "Wave N", "Wave S", "Park N", "Park S"))
-
+    keys = ['is', 'wave_n', 'wave_s', 'park_n', 'park_s']
+    label = dict(zip(keys, ("آی‌اس", "لهر شمال", "لهر جنوب", "پارکینگ شمال", "پارکینگ جنوب") if fa else
+                     ("IS", "Wave N", "Wave S", "Park N", "Park S")))
     matrix: dict = {}
-    for _cid, name, curr, prev in rows:
+    for _cid, name, curr, prev in rows or []:
         line, t = _cam_classify(name)
         if line and t:
-            if line not in matrix:
-                matrix[line] = {}
-            matrix[line][t] = (curr, prev)
-
-    if not matrix:
-        return []
-
-    headers = (("خط",) if fa else ("Line",)) + TYPE_HEAD
-    table_rows = []
-    for line in sorted(matrix.keys()):
-        row = [f"خط-{line}" if fa else f"L-{line}"]
-        for t in TYPE_KEYS:
-            if t in matrix[line]:
-                curr, prev = matrix[line][t]
-                if prev > 0:
-                    diff = (curr - prev) / prev * 100
-                    row.append(f"{'▲' if diff >= 0 else '▼'}{abs(diff):.0f}%")
-                else:
-                    row.append(f"{curr:,}")
-            else:
-                row.append("-")
-        table_rows.append(tuple(row))
-
-    return [tx("cam_counts_head", fa), _pre_table(headers, table_rows), ""]
+            matrix.setdefault(line, {})[t] = (curr, prev)
+    out = []
+    for line in sorted(matrix):
+        cells = [f"{label[t]} {_pct(*matrix[line][t], color=False) or ('جدید' if fa else 'new')}" for t in keys if t in matrix[line]]
+        out.append(tx("cam_row", fa, name=lr.ltr(f"خط-{line}" if fa else f"Line {line}"), cells=" | ".join(cells)))
+    return [tx("cam_counts_head", fa)] + out + [""] if out else []
 
 
 def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], targets: Optional[List[str]] = None,
@@ -688,31 +645,27 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
     la, lb = _local(a), _local(b)
     day = _jalali(la.year, la.month, la.day) if fa else f"{la:%Y-%m-%d}"
     out = [title[0] if fa else title[1], tx("date_line", fa, day=day, **{"from": f"{la:%H:%M}", "to": f"{lb:%H:%M}"}), ""]
-    entries, some = [], False
+    st_lines, some = [], False
     seen = {r[0] for r in _x("SELECT DISTINCT register_id FROM watcher_metrics WHERE ts >= %s AND ts < %s",
                              (b - timedelta(hours=24), b), "all") or []}
     for reg, nm in lr.watchers():
         if (targets and reg not in targets) or reg not in seen:
             continue
         ok, ng = lr.totals(reg, a, b)
-        some = some or ok + ng > 0
+        if ok + ng <= 0:
+            st_lines.append(tx("stn_none", fa, name=lr.ltr(nm)))
+            continue
+        some = True
         p_ok, _n = lr.totals(reg, a - (b - a), a)
-        sp = (ok + ng) / ((b - a).total_seconds() / 60)
-        change = "—"
-        if p_ok > 0:
-            diff = (ok - p_ok) / p_ok * 100
-            change = f"{trend(ok >= p_ok)} {abs(diff):.0f}%"
+        st_lines.append(tx("stn_line", fa, name=lr.ltr(nm), good=f"{ok:,.0f}", bad=f"{ng:,.0f}",
+                           waste=lr.waste(ok, ng), change=_pct(ok, p_ok, color=True) or "—"))
         st = lr.stops(reg, a, b)
-        stop_m, loss = "-", "-"
         if st:
             m = sum((t - f).total_seconds() for f, t, _z in st) / 60
-            stop_m = f"{m:.0f}"
-            if sp > 0:
-                loss = f"~{m * sp:,.0f}"
-        entries.append((nm, f"{ok:,.0f}", f"{ng:,.0f}", lr.waste(ok, ng), change, stop_m, loss))
-    if entries:
-        out.append(_watcher_table_html(entries, fa))
-        out.append("")
+            sp = (ok + ng) / ((b - a).total_seconds() / 60)
+            st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}"))
+    if st_lines:
+        out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)
     out += _camera_count_lines(a, b, fa)
     if with_rules:
@@ -724,26 +677,25 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
 
 
 def line_oee_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
-    """4.0.529 — line OEE as a <pre> table (two or more chained stations)."""
+    """4.0.531 — one line per production line (two or more chained stations). OEE is shown only
+    when target speed and stop time exist; without them it would just repeat the quality."""
     from services import watcher_metrics as wm
     try:
         res = wm.compute_lines(int(a.timestamp() * 1000), int(b.timestamp() * 1000))
     except Exception as e:
         logger.warning("report: line OEE skipped: %s", e)
         return []
-    rows = []
+    out = []
     for ln in res.get("lines") or []:
         if len(ln.get("stations") or []) < 2 or not ln.get("input"):
             continue
         q, o = ln.get("quality"), ln.get("oee")
-        q_str = f"{q * 100:.0f}%" if q is not None else "—"
-        oee_str = f"{o * 100:.0f}%" if o is not None else "—"
-        rows.append((ln.get("name") or "", f"{ln['input']:,.0f}",
-                     f"{float(ln.get('output') or 0):,.0f}", q_str, oee_str))
-    if not rows:
-        return []
-    H = ("خط", "ورودی", "خروجی", "کیفیت", "OEE") if fa else ("Line", "In", "Out", "Quality", "OEE")
-    return [tx("line_oee_head", fa), _pre_table(H, rows), ""]
+        s = tx("line_row", fa, name=lr.ltr(ln.get("name") or ""), input=f"{ln['input']:,.0f}",
+               output=f"{float(ln.get('output') or 0):,.0f}", quality=f"{q * 100:.0f}%" if q is not None else "—")
+        if o is not None and not ln.get("missing"):
+            s += tx("line_row_oee", fa, oee=f"{o * 100:.0f}%")
+        out.append(s)
+    return [tx("line_oee_head", fa)] + out + [""] if out else []
 
 
 def rule_counts(a: datetime, b: datetime) -> List[tuple]:

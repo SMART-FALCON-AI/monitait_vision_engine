@@ -5,6 +5,15 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.531] - 2026-12-15
+
+### Readable 2-hour report in Bale
+- Bale shows `<pre>` blocks as raw text, so the monospace tables are gone. Stations, lines and cameras are plain right-to-left lines, one item per line, each an editable report text (`stn_head`, `stn_line`, `stn_none`, `stn_stop`, `line_row`, `line_row_oee`, `cam_row`).
+- A change that rounds to 0 % shows as green («🟢 0%»), not red.
+- A station with no counts reads «بدون تولید».
+- Line OEE is shown only when target speed and stop time exist; otherwise it only repeated the quality.
+- Camera lines list each camera type with its percent change against the previous period.
+
 ## [4.0.530] - 2026-12-15
 
 ### Report keeps idle stations

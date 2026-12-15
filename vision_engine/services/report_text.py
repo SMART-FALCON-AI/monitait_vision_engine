@@ -30,9 +30,9 @@ TEXTS: Dict[str, tuple] = {
     "oee_table": ("all", "📊 OEE and average detections", "📊 جدول OEE و میانگین تشخیص دوربین‌ها"),
     # 4.0.521 — line OEE in the every-few-hours and daily reports (lines of two or more stations)
     "line_oee_head": ("all", "🏭 Lines:", "🏭 خطوط:"),
-    "line_oee": ("all", "  • {name}: in {input}  |  out {output}  |  quality {quality}  |  OEE {oee}",
-                 "  • {name}: ورودی {input}  |  خروجی {output}  |  کیفیت {quality}  |  OEE {oee}"),
-    "line_oee_na": ("all", "— (no {missing})", "— ({missing} ثبت نشده)"),
+    "line_row": ("all", "  • {name}: in {input} | out {output} | quality {quality}",
+                 "  • {name}: ورودی {input} | خروجی {output} | کیفیت {quality}"),
+    "line_row_oee": ("all", " | OEE {oee}", " | OEE {oee}"),
     # ---- Full report, at shift end
     "sh_good": ("full_shift", "Good: {good}", "سالم: {good}"),
     "sh_bad": ("full_shift", "Bad: {bad} ({percent})", "ضایعات: {bad} ({percent})"),
@@ -49,6 +49,14 @@ TEXTS: Dict[str, tuple] = {
     "p_speed": ("full_period", "Average speed: {speed} / min", "سرعت میانگین: {speed} در دقیقه"),
     "p_stops": ("full_period", "Stopped or no data, {stop_min} min or more: {count}, {minutes} min",
                 "توقف یا بدون داده، {stop_min} دقیقه به بالا: {count} بار، {minutes} دقیقه"),
+    "stn_head": ("full_period", "🏷 Stations:", "🏷 ایستگاه‌ها:"),
+    "stn_line": ("full_period", "  • {name}: good {good} | bad {bad} ({waste}) | {change}",
+                "  • {name}: سالم {good} | معیوب {bad} ({waste}) | {change}"),
+    "stn_none": ("full_period", "  • {name}: no production", "  • {name}: بدون تولید"),
+    "stn_stop": ("full_period", "     ⏸ stopped {minutes} min (about {loss} units)",
+                "     ⏸ توقف {minutes} دقیقه (معادل ~{loss} عدد)"),
+    "cam_counts_head": ("full_period", "📷 Cameras (vs last period):", "📷 دوربین‌ها (نسبت به دوره قبل):"),
+    "cam_row": ("full_period", "  • {name}: {cells}", "  • {name}: {cells}"),
     # ---- Short summary
     "s_line": ("short", "{name}: waste {waste} · good {good} · idle {idle} min", "{name}: ضایعات {waste} · سالم {good} · توقف {idle} دقیقه"),
     "s_oee": ("short", "OEE: {list}", "OEE: {list}"),
@@ -82,9 +90,10 @@ TEXTS: Dict[str, tuple] = {
     "shp_defect_line": ("shipment", "  • {name}: {count}", "  • {name}: {count}"),
     "shp_rule": ("shipment", "Closed by the rule: {rule}", "بسته شده با قانون: {rule}"),
     # ---- rule messages (a rule's own "Message text" still wins)
-    "rule_msg": ("rule", "🔔 {name}\n{reason}\n{time}", "🔔 {name}\n{reason}\n{time}"),
-    "rule_end": ("rule", "✅ {name} is over\n{time} – {end}  ({minutes} min, {count} matches)",
-                 "✅ {name}\nاز {time} تا {end}  ({minutes} دقیقه، {count} بار)"),
+    "rule_msg": ("rule", "🔔 {name}\n{reason}\n🕑 {time}", "🔔 {name}\n{reason}\n🕑 ساعت {time}"),
+    # 4.0.523 — red, not a green tick: "Line 11 idle" with ✅ read as "idle is good"
+    "rule_end": ("rule", "🔴 {name} is over\n{time} – {end}  ({minutes} min, {count} matches)",
+                 "🔴 پایان {name}\nاز {time} تا {end}  ({minutes} دقیقه، {count} بار)"),
 }
 
 GROUPS = ["all", "full_shift", "full_period", "short", "problems", "production", "pictures", "stops", "rule", "shipment"]
@@ -131,7 +140,36 @@ def _rtl_lines(s: str) -> str:
                 line = RLM + line
                 break
         out.append(line)
-    return "\n".join(out)
+    # 4.0.523 — an RLM right after every wrapped Latin name: else the number that follows
+    # («‎21-Lehr-low-warn‎: 1 بار») joined the name and was shown on its other side
+    return re.sub("(\u200e[^\u200e\n]*\u200e)(?!\u200f)", "\\1\u200f", "\n".join(out))
+
+
+_FA_METRIC = {"Good count": "تعداد سالم", "Bad count": "تعداد معیوب", "Total count": "تعداد کل",
+              "Waste": "ضایعات", "Quality": "کیفیت", "OEE": "OEE", "Speed": "سرعت",
+              "Idle time": "توقف", "No data": "بدون داده", "Off": "خاموش"}
+_FA_UNIT = {"min": " دقیقه", "/min": " در دقیقه", "%": "%", "": ""}
+_FA_OP = {">": "بیشتر از", "<": "کمتر از", "=": "برابر"}
+_N = r"[\d.,]+"
+
+
+def trend(up: bool) -> str:
+    """4.0.524 — green up / red down: a plain ▲ ▼ said nothing at a glance."""
+    return "🟢▲" if up else "🔴▼"
+
+
+def fa_reason(reason: str) -> str:
+    """4.0.523 — the reason of a rule in Persian (it is stored in English: «Multi-11: Idle time
+    10.5 min > 10 min» was the whole alert for a Persian reader). Unknown forms stay as they are."""
+    def count(m):
+        return f"تعداد ‎{m.group(1)}‎: {m.group(2)} ({_FA_OP[m.group(3)]} {m.group(4)})"
+
+    def metric(m):
+        u = _FA_UNIT.get(m.group(4), m.group(4))
+        return f"{m.group(1)[:len(m.group(1)) - len(m.group(1).lstrip())]}‎{m.group(1).strip()}‎: {_FA_METRIC[m.group(2)]} {m.group(3)}{u} ({_FA_OP[m.group(5)]} {m.group(6)}{u})"
+    s = re.sub(rf"'([^']+)' count ({_N}) ([<>=]) ({_N})", count, reason or "")
+    labels = "|".join(re.escape(k) for k in _FA_METRIC)
+    return re.sub(rf"([^:,]+): ({labels}) ({_N}|\?) ?(min|/min|%|) ([<>=]) ({_N}|\?) ?(?:min|/min|%|)", metric, s)
 
 
 def tx(key: str, fa: bool, **vals: Any) -> str:
