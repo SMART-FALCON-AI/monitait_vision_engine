@@ -5,6 +5,14 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.534] - 2026-12-16
+
+### Idle stations show their stop and loss
+- Stops are found also when they began before the period or are still on at its end. Only gaps between two counts inside the period were found, so a station idle all period showed «بدون تولید» with no stop and no loss.
+- Such a station now reads like the others: zeros, its change, and «⏸ توقف N دقیقه (معادل ~X عدد)».
+- Loss = stop minutes × the station's running speed (this period's while it ran, or the last 24 h's when it hardly ran). The period's average speed counted the stop time itself and understated the loss.
+- The shift report's stop list uses the same stop finder.
+
 ## [4.0.533] - 2026-12-16
 
 ### Lines section keeps stopped lines

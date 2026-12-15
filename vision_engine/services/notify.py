@@ -672,18 +672,19 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
         if (targets and reg not in targets) or reg not in seen:
             continue
         ok, ng = lr.totals(reg, a, b)
-        if ok + ng <= 0:
+        st = lr.stops(reg, a, b)
+        if ok + ng <= 0 and not st:
             st_lines.append(tx("stn_none", fa, name=lr.ltr(nm)))
             continue
-        some = True
+        some = some or ok + ng > 0
         p_ok, _n = lr.totals(reg, a - (b - a), a)
         st_lines.append(tx("stn_line", fa, name=lr.ltr(nm), good=f"{ok:,.0f}", bad=f"{ng:,.0f}",
                            waste=lr.waste(ok, ng), change=_pct(ok, p_ok, color=True) or "—"))
-        st = lr.stops(reg, a, b)
         if st:
+            # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
             m = sum((t - f).total_seconds() for f, t, _z in st) / 60
-            sp = (ok + ng) / ((b - a).total_seconds() / 60)
-            st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}"))
+            sp = lr.run_speed(reg, a, b, m)
+            st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}" if sp else "?"))
     if st_lines:
         out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)

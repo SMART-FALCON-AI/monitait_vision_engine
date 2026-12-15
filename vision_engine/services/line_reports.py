@@ -64,19 +64,67 @@ def stop_min() -> int:
 
 
 def stops(reg: str, a: datetime, b: datetime, minutes: Optional[int] = None) -> List[tuple]:
-    """(from, to, True = the watcher kept reporting 0 / False = no data came)."""
+    """(from, to, True = the watcher kept reporting 0 / False = no data came), cut to [a, b).
+    4.0.534 — also a stop that began before a or is still on at b: only gaps between two
+    counts inside the period were found, so a station idle all period had no stop at all."""
     minutes = stop_min() if minutes is None else minutes
     rows = _x("SELECT ts, COALESCE(quantity,0) + COALESCE(defect_quantity,0) FROM watcher_metrics "
               "WHERE register_id=%s AND ts >= %s AND ts < %s ORDER BY ts", (reg, a, b), "all") or []
-    out, last, zero = [], None, False
+    prev = _x("SELECT MAX(ts) FROM watcher_metrics WHERE register_id=%s AND ts >= %s AND ts < %s AND "
+              "COALESCE(quantity,0) + COALESCE(defect_quantity,0) > 0", (reg, a - timedelta(days=2), a), "one")
+    out, last, zero = [], (prev[0] if prev and prev[0] else a), False
     for ts, n in rows:
         if n > 0:
-            if last is not None and (ts - last).total_seconds() >= minutes * 60:
+            if (ts - last).total_seconds() >= minutes * 60:
                 out.append((last, ts, zero))
             last, zero = ts, False
         else:
             zero = True
-    return out
+    if (b - last).total_seconds() >= minutes * 60:
+        out.append((last, b, zero))
+    return [(max(f, a), min(t, b), z) for f, t, z in out if min(t, b) > max(f, a)]
+
+
+def run_speed(reg: str, a: datetime, b: datetime, stopped_min: float) -> Optional[float]:
+    """4.0.534 — units per minute while running: this period's, or the last 24 h's if it hardly ran."""
+    ok, ng = totals(reg, a, b)
+    run = (b - a).total_seconds() / 60 - stopped_min
+    if run >= 10 and ok + ng > 0:
+        return (ok + ng) / run
+    d0 = b - timedelta(hours=24)
+    ok, ng = totals(reg, d0, b)
+    run = 1440 - sum((t - f).total_seconds() for f, t, _z in stops(reg, d0, b)) / 60
+    return (ok + ng) / run if run >= 10 and ok + ng > 0 else None
+
+
+def camera_counts(a: datetime, b: datetime) -> List[tuple]:
+    """(cam_id_str, display_name, curr_count, prev_count) sorted by curr_count desc.
+    curr = detections in [a, b); prev = detections in [a-(b-a), a).
+    Only cameras with at least one detection this period are returned."""
+    from config import load_service_config
+    svc = load_service_config() or {}
+    names = {str(k): (c or {}).get("name") or f"دوربین {k}"
+             for k, c in (svc.get("cameras") or {}).items() if str(k).isdigit()}
+    rows = _x("""
+        SELECT cam_id,
+               SUM(CASE WHEN in_curr THEN cnt ELSE 0 END),
+               SUM(CASE WHEN NOT in_curr THEN cnt ELSE 0 END)
+        FROM (
+            SELECT substring(image_path from '_p[0-9]+_([0-9]+)\\.jpg$') AS cam_id,
+                   jsonb_array_length(
+                     CASE WHEN jsonb_typeof(detections) = 'array' THEN detections ELSE '[]'::jsonb END
+                   ) AS cnt,
+                   time >= %s AS in_curr
+            FROM inference_results
+            WHERE time >= %s AND time < %s
+              AND image_path ~ '_p[0-9]+_[0-9]+\\.jpg$'
+        ) sub
+        WHERE cam_id IS NOT NULL
+        GROUP BY cam_id
+        HAVING SUM(CASE WHEN in_curr THEN cnt ELSE 0 END) > 0
+        ORDER BY 2 DESC
+    """, (a, a - (b - a), b), "all") or []
+    return [(r[0], names.get(r[0], f"دوربین {r[0]}"), int(r[1] or 0), int(r[2] or 0)) for r in rows]
 
 
 def _loc():
