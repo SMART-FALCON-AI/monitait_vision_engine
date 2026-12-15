@@ -64,25 +64,74 @@ def stop_min() -> int:
 
 
 def stops(reg: str, a: datetime, b: datetime, minutes: Optional[int] = None) -> List[tuple]:
-    """(from, to, True = the watcher kept reporting 0 / False = no data came), cut to [a, b).
-    4.0.534 — also a stop that began before a or is still on at b: only gaps between two
-    counts inside the period were found, so a station idle all period had no stop at all."""
+    """(from, to, True = stopped: the watcher kept reporting 0 / False = no data came: the
+    connection was lost), cut to [a, b).
+    4.0.534 — also a stop that began before a or is still on at b.
+    4.0.535 — a gap counts as lost connection, not a stop, where no report at all came for
+    `silent_min` minutes; a stop is only the time the watcher was heard counting nothing."""
     minutes = stop_min() if minutes is None else minutes
+    from services.notify import settings
+    silent = settings()["silent_min"] * 60
     rows = _x("SELECT ts, COALESCE(quantity,0) + COALESCE(defect_quantity,0) FROM watcher_metrics "
               "WHERE register_id=%s AND ts >= %s AND ts < %s ORDER BY ts", (reg, a, b), "all") or []
+    d2 = a - timedelta(days=2)
     prev = _x("SELECT MAX(ts) FROM watcher_metrics WHERE register_id=%s AND ts >= %s AND ts < %s AND "
-              "COALESCE(quantity,0) + COALESCE(defect_quantity,0) > 0", (reg, a - timedelta(days=2), a), "one")
-    out, last, zero = [], (prev[0] if prev and prev[0] else a), False
+              "COALESCE(quantity,0) + COALESCE(defect_quantity,0) > 0", (reg, d2, a), "one")
+    prev_any = _x("SELECT MAX(ts) FROM watcher_metrics WHERE register_id=%s AND ts >= %s AND ts < %s",
+                  (reg, d2, a), "one")
+    # no report for `silent` s = connection lost
+    lost, t0 = [], (prev_any[0] if prev_any and prev_any[0] else a)
+    for ts in [r[0] for r in rows] + [b]:
+        if (ts - t0).total_seconds() >= silent:
+            lost.append((t0, ts))
+        t0 = ts
+    # no count for `minutes` = stop span (lost time is cut out of it below)
+    spans, last = [], (prev[0] if prev and prev[0] else a)
     for ts, n in rows:
         if n > 0:
             if (ts - last).total_seconds() >= minutes * 60:
-                out.append((last, ts, zero))
-            last, zero = ts, False
-        else:
-            zero = True
+                spans.append((last, ts))
+            last = ts
     if (b - last).total_seconds() >= minutes * 60:
-        out.append((last, b, zero))
-    return [(max(f, a), min(t, b), z) for f, t, z in out if min(t, b) > max(f, a)]
+        spans.append((last, b))
+    out = [(f, t, False) for f, t in lost]
+    for f, t in spans:
+        pieces = [(f, t)]
+        for lf, lt in lost:
+            pieces = [q for pf, pt in pieces for q in ((pf, min(pt, lf)), (max(pf, lt), pt)) if q[1] > q[0]]
+        out += [(pf, pt, True) for pf, pt in pieces]
+    out = [(max(f, a), min(t, b), z) for f, t, z in out]
+    return sorted((s for s in out if (s[1] - s[0]).total_seconds() >= 60), key=lambda s: s[0])
+
+
+def camera_lost(a: datetime, b: datetime) -> List[tuple]:
+    """4.0.535 — (cam id, name, minutes) of every camera that stored no picture for `silent_min`
+    minutes or more inside [a, b) (connection lost / camera off)."""
+    from config import load_service_config
+    from services.notify import settings
+    silent = settings()["silent_min"] * 60
+    cams = {str(k): (c or {}).get("name") or f"Camera {k}" for k, c in
+            ((load_service_config() or {}).get("cameras") or {}).items()
+            if str(k).isdigit() and (c or {}).get("enabled", True) is not False}
+    rows = _x("SELECT substring(image_path from '_([0-9]+)\\.jpg$') AS cam, time FROM inference_results "
+              "WHERE time >= %s AND time < %s AND image_path ~ '_[0-9]+\\.jpg$' ORDER BY 1, 2",
+              (a - timedelta(minutes=30), b), "all") or []
+    seen: Dict[str, List[datetime]] = {}
+    for c, t in rows:
+        seen.setdefault(c, []).append(t)
+    out = []
+    for cid, name in cams.items():
+        ts = [t for t in seen.get(cid, []) if t >= a]
+        before = [t for t in seen.get(cid, []) if t < a]
+        t0, gone = (before[-1] if before else a), 0.0
+        for t in ts + [b]:
+            g = (t - t0).total_seconds()
+            if g >= silent:
+                gone += (t - max(t0, a)).total_seconds()
+            t0 = t
+        if gone >= 60:
+            out.append((cid, name, gone / 60))
+    return sorted(out, key=lambda r: -r[2])
 
 
 def run_speed(reg: str, a: datetime, b: datetime, stopped_min: float) -> Optional[float]:

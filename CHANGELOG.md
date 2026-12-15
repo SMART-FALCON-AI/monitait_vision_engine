@@ -5,6 +5,14 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.535] - 2026-12-16
+
+### Lost connection is not a stop; stations in line order
+- A gap with no report at all from a watcher for `silent_min` minutes (Advanced tab, default 15) is "connection lost", not a stop. The report shows it under the station as «🔌 قطع ارتباط واچر N دقیقه (داده نرسید)» (`stn_lost`) and counts no loss for it; stop minutes and loss are only the time the watcher was heard counting nothing.
+- New camera part: cameras that stored no picture for `silent_min` minutes or more in the period, with the minutes (`cam_lost_head`, `cam_lost_line`).
+- Stops, shift and production templates: idle minutes and stop counts are real stops only; no-data spans stay listed with «داده نرسید».
+- Stations are listed by line (natural order, line 2 before line 11) and, inside a line, in flow order (the feeding station first).
+
 ## [4.0.534] - 2026-12-16
 
 ### Idle stations show their stop and loss

@@ -57,6 +57,11 @@ TEXTS: Dict[str, tuple] = {
                 "     ⏸ توقف {minutes} دقیقه (معادل ~{loss} عدد)"),
     "cam_counts_head": ("full_period", "📷 Cameras (vs last period):", "📷 دوربین‌ها (نسبت به دوره قبل):"),
     "cam_row": ("full_period", "  • {name}: {cells}", "  • {name}: {cells}"),
+    # 4.0.535 — a lost connection is not a stop: no loss is counted for it
+    "stn_lost": ("full_period", "     🔌 no data {minutes} min (watcher connection lost)",
+                 "     🔌 قطع ارتباط واچر {minutes} دقیقه (داده نرسید)"),
+    "cam_lost_head": ("full_period", "🔌 Cameras without pictures:", "🔌 دوربین‌های قطع‌شده:"),
+    "cam_lost_line": ("full_period", "  • {name}: {minutes} min", "  • {name}: {minutes} دقیقه"),
     # ---- Short summary
     "s_line": ("short", "{name}: waste {waste} · good {good} · idle {idle} min", "{name}: ضایعات {waste} · سالم {good} · توقف {idle} دقیقه"),
     "s_oee": ("short", "OEE: {list}", "OEE: {list}"),

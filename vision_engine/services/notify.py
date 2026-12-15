@@ -658,6 +658,44 @@ def _camera_count_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
     return [tx("cam_counts_head", fa)] + out + [""] if out else []
 
 
+def _num(s: str) -> tuple:
+    """Natural order: «خط-2» before «خط-11»."""
+    return tuple(int(x) if x.isdigit() else x for x in re.split(r"(\d+)", s or ""))
+
+
+def _by_line(ws: List[tuple]) -> List[tuple]:
+    """4.0.535 — stations by line, and inside a line in flow order (the one that feeds first)."""
+    from services import watcher_metrics as wm
+    try:
+        _name, nxt, _f, groups, txt = wm._line_graph()
+    except Exception as e:
+        logger.warning("report: station order skipped: %s", e)
+        return list(ws)
+    line_of = {}
+    for term, mem in groups.items():
+        ln = wm._line_name_of(term, mem, txt) or term
+        for r in mem:
+            line_of[r] = ln
+
+    def to_end(r: str) -> int:
+        n, seen = 0, set()
+        while r in nxt and r not in seen:
+            seen.add(r)
+            r, n = nxt[r], n + 1
+        return n
+    return sorted(ws, key=lambda w: (line_of.get(w[0]) is None, _num(line_of.get(w[0]) or ""), -to_end(w[0]), _num(w[1])))
+
+
+def _cam_lost_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
+    try:
+        rows = lr.camera_lost(a, b)
+    except Exception as e:
+        logger.warning("report: camera connection check skipped: %s", e)
+        return []
+    out = [tx("cam_lost_line", fa, name=lr.ltr(nm), minutes=f"{m:.0f}") for _c, nm, m in rows]
+    return [tx("cam_lost_head", fa)] + out + [""] if out else []
+
+
 def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], targets: Optional[List[str]] = None,
                 with_rules: bool = False) -> Optional[str]:
     from services.watcher_metrics import _jalali
@@ -668,7 +706,7 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
     st_lines, some = [], False
     seen = {r[0] for r in _x("SELECT DISTINCT register_id FROM watcher_metrics WHERE ts >= %s AND ts < %s",
                              (b - timedelta(hours=24), b), "all") or []}
-    for reg, nm in lr.watchers():
+    for reg, nm in _by_line(lr.watchers()):
         if (targets and reg not in targets) or reg not in seen:
             continue
         ok, ng = lr.totals(reg, a, b)
@@ -680,15 +718,21 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
         p_ok, _n = lr.totals(reg, a - (b - a), a)
         st_lines.append(tx("stn_line", fa, name=lr.ltr(nm), good=f"{ok:,.0f}", bad=f"{ng:,.0f}",
                            waste=lr.waste(ok, ng), change=_pct(ok, p_ok, color=True) or "—"))
-        if st:
+        # 4.0.535 — a stop (heard, counting 0) costs units; a lost connection (nothing heard) is
+        # shown on its own and costs nothing: it says nothing about the line
+        m = sum((t - f).total_seconds() for f, t, z in st if z) / 60
+        g = sum((t - f).total_seconds() for f, t, z in st if not z) / 60
+        if m >= 1:
             # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
-            m = sum((t - f).total_seconds() for f, t, _z in st) / 60
-            sp = lr.run_speed(reg, a, b, m)
+            sp = lr.run_speed(reg, a, b, m + g)
             st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}" if sp else "?"))
+        if g >= 1:
+            st_lines.append(tx("stn_lost", fa, minutes=f"{g:.0f}"))
     if st_lines:
         out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)
     out += _camera_count_lines(a, b, fa)
+    out += _cam_lost_lines(a, b, fa)
     if with_rules:
         rows = rule_counts(a, b)
         if rows:

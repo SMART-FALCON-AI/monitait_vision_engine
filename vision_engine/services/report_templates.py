@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 from services import line_reports as lr
-from services.report_text import tx
+from services.report_text import tx, trend
 
 logger = logging.getLogger(__name__)
 
@@ -42,7 +42,8 @@ def _watchers(targets: Optional[List[str]]) -> List[tuple]:
 
 def _idle(reg: str, a: datetime, b: datetime, minutes: int) -> Tuple[list, float]:
     st = lr.stops(reg, a, b, minutes)
-    return st, sum((t - f).total_seconds() for f, t, _z in st) / 60
+    # 4.0.535 — idle minutes are real stops only; "no data" spans stay in the list, marked
+    return st, sum((t - f).total_seconds() for f, t, z in st if z) / 60
 
 
 def _silent(targets, a: datetime, b: datetime) -> List[str]:
@@ -141,8 +142,8 @@ def t_problems(a, b, fa, title, targets, n, shift) -> Tuple[Optional[str], Pics]
     st = []
     for reg, nm in _watchers(targets):
         s, idle = _idle(reg, a, b, STOP_MIN)
-        if s:
-            st.append(tx("pr_stop_line", fa, name=lr.ltr(nm), count=len(s), minutes=f"{idle:.0f}"))
+        if idle >= 1:
+            st.append(tx("pr_stop_line", fa, name=lr.ltr(nm), count=sum(1 for x in s if x[2]), minutes=f"{idle:.0f}"))
     if st:
         found = True
         out += [tx("stops_head", fa, stop_min=STOP_MIN)] + st + [""]
@@ -168,7 +169,7 @@ def t_production(a, b, fa, title, targets, n, shift) -> Tuple[Optional[str], Pic
         out.append(tx("pd_counts", fa, good=f"{ok:,.0f}", bad=f"{ng:,.0f}", total=f"{ok + ng:,.0f}"))
         out.append(tx("pd_speed", fa, speed=f"{(ok + ng) / mins:.0f}"))
         if p_ok > 0:
-            ch = f"{'▲' if ok >= p_ok else '▼'} {abs(ok - p_ok) / p_ok * 100:.0f}%"
+            ch = f"{trend(ok >= p_ok)} {abs(ok - p_ok) / p_ok * 100:.0f}%"
             out.append(tx("against_shift" if shift else "against_period", fa, change=ch))
         out.append("")
     return ("\n".join(out).strip() if some else None), []
