@@ -5,6 +5,11 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.533] - 2026-12-16
+
+### Lines section keeps stopped lines
+- The lines section of the 2-hour / daily report dropped a line whose input was 0 (shoga line 22 tonight). It is now listed with zeros and «—» quality.
+
 ## [4.0.532] - 2026-12-16
 
 ### Stop alerts give the real stop time

@@ -707,10 +707,11 @@ def line_oee_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
         return []
     out = []
     for ln in res.get("lines") or []:
-        if len(ln.get("stations") or []) < 2 or not ln.get("input"):
+        # 4.0.533 — a stopped line is listed with zeros, not dropped
+        if len(ln.get("stations") or []) < 2:
             continue
         q, o = ln.get("quality"), ln.get("oee")
-        s = tx("line_row", fa, name=lr.ltr(ln.get("name") or ""), input=f"{ln['input']:,.0f}",
+        s = tx("line_row", fa, name=lr.ltr(ln.get("name") or ""), input=f"{float(ln.get('input') or 0):,.0f}",
                output=f"{float(ln.get('output') or 0):,.0f}", quality=f"{q * 100:.0f}%" if q is not None else "—")
         if o is not None and not ln.get("missing"):
             s += tx("line_row_oee", fa, oee=f"{o * 100:.0f}%")
