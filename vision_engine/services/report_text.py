@@ -102,8 +102,8 @@ TEXTS: Dict[str, tuple] = {
     "rule_end": ("rule", "🔴 {name} is over\n{time} – {end}  ({minutes} min, {count} matches)",
                  "🔴 پایان {name}\nاز {time} تا {end}  ({minutes} دقیقه، {count} بار)"),
     # 4.0.532 — a line / watcher rule (stop, no data): one span, no count of checks
-    "rule_end_span": ("rule", "🔴 {name} is over\n{time} – {end}  ({minutes} min)",
-                      "🔴 پایان {name}\nاز {time} تا {end}  ({minutes} دقیقه)"),
+    "rule_end_span": ("rule", "🔴 {name} is over\n{targets}\n{time} – {end}  ({minutes} min)",
+                      "🔴 پایان {name}\n{targets}\nاز {time} تا {end}  ({minutes} دقیقه)"),
 }
 
 GROUPS = ["all", "full_shift", "full_period", "short", "problems", "production", "pictures", "stops", "rule", "shipment"]

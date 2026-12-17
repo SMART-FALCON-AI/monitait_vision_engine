@@ -353,13 +353,13 @@ def record_match(p: Dict[str, Any], t: datetime, reason: str, score: float, imag
         imgs = (images + [x for x in have if x not in images]) if better else (have + [x for x in images if x not in have])
         _x("UPDATE rule_events SET last=GREATEST(last,%s), matches=matches+%s, score=%s, images=%s, "
            "reason=CASE WHEN %s THEN %s ELSE reason END WHERE id=%s",
-           (last, n, max(score, float(r[2] or 0)), json.dumps(imgs[:12]), better, reason[:300], r[0]))
+           (last, n, max(score, float(r[2] or 0)), json.dumps(imgs[:12]), better, reason[:1500], r[0]))
         return
     if r:
         _x("UPDATE rule_events SET ended=last WHERE id=%s", (r[0],))
     _x("INSERT INTO rule_events (pid, name, reason, started, last, score, images, matches, since) "
        "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-       (pid, str(p.get("name") or ""), reason[:300], t, last, score, json.dumps(images[:12]), n, since))
+       (pid, str(p.get("name") or ""), reason[:1500], t, last, score, json.dumps(images[:12]), n, since))
 
 
 _SPAN = ("stop_min", "silent_min", "off_min")
@@ -383,6 +383,22 @@ def close_events(now: datetime, seen_until: Optional[datetime]) -> None:
     _x("DELETE FROM notify_sent WHERE ts < %s", (now - timedelta(days=KEEP_DAYS),))
 
 
+_BOOT = time.time()
+
+
+def _warming(rules) -> bool:
+    """4.0.537 — after a restart "minutes off / stopped / silent" count again from 0, so a rule on
+    them is false for its first N minutes although nothing came back: do not end its event then
+    (the 09:00-12:28 "camera off is over" at shoga was only an MVE restart)."""
+    lim = [float(r.get("value") or 0) for r in rules if r.get("metric") in _SPAN and r.get("op") == "greater"]
+    return bool(lim) and time.time() - _BOOT < (max(lim) + 3) * 60
+
+
+def _targets(reason: str) -> List[str]:
+    """The names in a line / watcher / camera rule's reason: «cam A: Off 11 min > 10 min, cam B: …»."""
+    return [n.strip() for n in re.findall(r"(?:^|, )([^:,]+): ", reason or "") if n.strip()]
+
+
 def metric_pass(procedures, now: datetime) -> None:
     """Rules made of line / watcher values only: there is no frame to wait for."""
     from services import line_metrics as lm
@@ -396,11 +412,13 @@ def metric_pass(procedures, now: datetime) -> None:
         pid = "m:" + pid_of(p)
         hit, why = evaluate_eject_from_detections([{"name": "", "confidence": 0}], [dict(p, cameras=[])], include_notify=True)
         if not hit:
-            if any(lm.current(r) is None for r in rules):
+            if any(lm.current(r) is None for r in rules) or _warming(rules):
                 unknown.add(pid)
             continue
         live.add(pid)
-        record_match({"id": pid, "name": p.get("name")}, now, why[0].split(": ", 1)[-1] if why else "", 1.0, [], 1e9,
+        reason = why[0].split(": ", 1)[-1] if why else ""
+        # 4.0.537 — score = how many targets matched, so the event keeps the longest list (which cameras)
+        record_match({"id": pid, "name": p.get("name")}, now, reason, float(len(_targets(reason)) or 1), [], 1e9,
                      since=_since(rules, now))
     for eid, pid in _x("SELECT id, pid FROM rule_events WHERE ended IS NULL AND left(pid, 2) = 'm:'", fetch="all") or []:
         if pid not in live and pid not in unknown:
@@ -550,7 +568,9 @@ def rule_text(item: Dict[str, Any], ev: Dict[str, Any]) -> str:
     vals = {"name": lr.ltr(ev["name"]), "reason": fa_reason(reason) if fa else lr.ltr(reason),
             "time": f"{_local(began):%H:%M}",
             "end": f"{_local(end):%H:%M}", "count": ev.get("matches", 1),
-            "minutes": f"{max(0, (end - began).total_seconds() / 60):.0f}"}
+            "minutes": f"{max(0, (end - began).total_seconds() / 60):.0f}",
+            # 4.0.537 — which cameras / watchers, for the "over" message of a line or camera rule
+            "targets": ("، " if fa else ", ").join(lr.ltr(n) for n in _targets(reason)) or "—"}
     if item.get("text"):
         s = fill(item["text"], vals)
     elif item["when"] == "rule":
@@ -720,6 +740,9 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
         # shown on its own and costs nothing: it says nothing about the line
         m = sum((t - f).total_seconds() for f, t, z in st if z) / 60
         g = sum((t - f).total_seconds() for f, t, z in st if not z) / 60
+        # 4.0.537 — a watcher keeps its counts while offline and sends them when it is back, so a
+        # gap that ended is not reported; only a connection still lost at the end of the period is
+        g_now = sum((t - f).total_seconds() for f, t, z in st if not z and t >= b) / 60
         # 4.0.536 — speed back on the station line (lost in the 4.0.529 table): units a minute while
         # it ran, the same speed the loss below is counted with
         run = (b - a).total_seconds() / 60 - m - g
@@ -731,8 +754,8 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
             # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
             sp = lr.run_speed(reg, a, b, m + g)
             st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}" if sp else "?"))
-        if g >= 1:
-            st_lines.append(tx("stn_lost", fa, minutes=f"{g:.0f}"))
+        if g_now >= 1:
+            st_lines.append(tx("stn_lost", fa, minutes=f"{g_now:.0f}"))
     if st_lines:
         out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)

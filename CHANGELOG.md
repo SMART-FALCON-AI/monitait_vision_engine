@@ -5,6 +5,13 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.537] - 2026-12-17
+
+### Only a connection still lost is reported
+- A watcher keeps its counts while it is offline and sends them when it is back, so a no-data gap that ended inside the period is no longer listed under the station. «🔌 قطع ارتباط واچر» now shows only when the watcher is still silent at the end of the period (the minutes since it went silent). Such gaps still count as not running for the station speed and loss.
+- The "over" message of a line / watcher / camera rule names what it was about (new `{targets}` in `rule_end_span`), e.g. which cameras were off. The event keeps the longest list seen while it lasted (reason kept up to 1500 characters).
+- An MVE restart no longer ends such an event: "minutes off / stopped / silent" count again from 0 after a restart, which closed the event although nothing came back (a false "camera off is over" at shoga). The event is kept open for the rule's own minutes + 3 after the restart.
+
 ## [4.0.536] - 2026-12-17
 
 ### Speed in the reports again, and in the shipment message
