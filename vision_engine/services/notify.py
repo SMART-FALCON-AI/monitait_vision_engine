@@ -723,7 +723,7 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
     la, lb = _local(a), _local(b)
     day = _jalali(la.year, la.month, la.day) if fa else f"{la:%Y-%m-%d}"
     out = [title[0] if fa else title[1], tx("date_line", fa, day=day, **{"from": f"{la:%H:%M}", "to": f"{lb:%H:%M}"}), ""]
-    st_lines, some = [], False
+    st_lines, lost_lines, some = [], [], False
     seen = {r[0] for r in _x("SELECT DISTINCT register_id FROM watcher_metrics WHERE ts >= %s AND ts < %s",
                              (b - timedelta(hours=24), b), "all") or []}
     for reg, nm in _by_line(lr.watchers()):
@@ -754,18 +754,17 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
             # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
             sp = lr.run_speed(reg, a, b, m + g)
             st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}" if sp else "?"))
-        if g_now >= 1:
-            st_lines.append(tx("stn_lost", fa, minutes=f"{g_now:.0f}"))
+        if g_now >= 1:                                  # 4.0.538 — an incident: listed under «اتفاقات»
+            lost_lines.append(tx("ev_lost", fa, name=lr.ltr(nm), minutes=f"{g_now:.0f}"))
     if st_lines:
         out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)
     out += _camera_count_lines(a, b, fa)
     out += _cam_lost_lines(a, b, fa)
-    if with_rules:
-        rows = rule_counts(a, b)
-        if rows:
-            out.append(tx("events", fa))
-            out += rule_lines(rows, fa)
+    rows = rule_counts(a, b) if with_rules else []
+    if rows or lost_lines:
+        out.append(tx("events", fa))
+        out += lost_lines + rule_lines(rows, fa)
     return "\n".join(out).strip() if some else None
 
 

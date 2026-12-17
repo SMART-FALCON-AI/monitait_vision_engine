@@ -50,16 +50,18 @@ TEXTS: Dict[str, tuple] = {
     "p_stops": ("full_period", "Stopped or no data, {stop_min} min or more: {count}, {minutes} min",
                 "توقف یا بدون داده، {stop_min} دقیقه به بالا: {count} بار، {minutes} دقیقه"),
     "stn_head": ("full_period", "🏷 Stations:", "🏷 ایستگاه‌ها:"),
-    "stn_line": ("full_period", "  • {name}: good {good} | bad {bad} ({waste}) | speed {speed}/min | {change}",
-                "  • {name}: سالم {good} | معیوب {bad} ({waste}) | سرعت {speed} در دقیقه | {change}"),
+    # 4.0.538 — the change sits next to the good count it is about; speed is units a minute
+    "stn_line": ("full_period", "  • {name}: good {good} ({change}) | bad {bad} ({waste}) | speed {speed}",
+                "  • {name}: سالم {good} ({change}) | معیوب {bad} ({waste}) | سرعت {speed}"),
     "stn_none": ("full_period", "  • {name}: no production", "  • {name}: بدون تولید"),
     "stn_stop": ("full_period", "     ⏸ stopped {minutes} min (about {loss} units)",
                 "     ⏸ توقف {minutes} دقیقه (معادل ~{loss} عدد)"),
     "cam_counts_head": ("full_period", "📷 Cameras (vs last period):", "📷 دوربین‌ها (نسبت به دوره قبل):"),
     "cam_row": ("full_period", "  • {name}: {cells}", "  • {name}: {cells}"),
     # 4.0.535 — a lost connection is not a stop: no loss is counted for it
-    "stn_lost": ("full_period", "     🔌 no data {minutes} min (watcher connection lost)",
-                 "     🔌 قطع ارتباط واچر {minutes} دقیقه (داده نرسید)"),
+    # 4.0.538 — a watcher still silent at the end of the period, under «اتفاقات»
+    "ev_lost": ("full_period", "  • 🔌 {name}: watcher connection lost, {minutes} min (still no data)",
+                "  • 🔌 قطع ارتباط واچر {name}: {minutes} دقیقه (هنوز داده نمی‌رسد)"),
     "cam_lost_head": ("full_period", "🔌 Cameras without pictures:", "🔌 دوربین‌های قطع‌شده:"),
     "cam_lost_line": ("full_period", "  • {name}: {minutes} min", "  • {name}: {minutes} دقیقه"),
     # ---- Short summary

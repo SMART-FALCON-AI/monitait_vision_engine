@@ -5,6 +5,12 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.538] - 2026-12-17
+
+### Report layout
+- A watcher still silent at the end of the period is an incident: it is listed under «اتفاقات» («🔌 قطع ارتباط واچر …: N دقیقه (هنوز داده نمی‌رسد)», key `ev_lost`), no longer under the station.
+- Station line: the change against the previous period sits in brackets next to the good count it is about, and the speed has no «در دقیقه» («سالم 22,338 (🟢▲ 19%) | معیوب 0 (0.0%) | سرعت 186»).
+
 ## [4.0.537] - 2026-12-17
 
 ### Only a connection still lost is reported
