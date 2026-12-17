@@ -5,6 +5,12 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.536] - 2026-12-17
+
+### Speed in the reports again, and in the shipment message
+- Each station line of the 2-hour / daily report shows its speed again («سرعت N در دقیقه»): units a minute while it ran (stop and no-data time left out), the same speed its stop loss is counted with. It was lost when 4.0.529 turned the stations into a table.
+- The shipment message has a new line «🚀 سرعت میانگین» = shipment length / its duration, in the length unit (or pulses when no unit is set). Editable text `shp_speed`.
+
 ## [4.0.535] - 2026-12-16
 
 ### Lost connection is not a stop; stations in line order

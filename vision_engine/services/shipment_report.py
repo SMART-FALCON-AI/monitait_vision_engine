@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from services import line_reports as lr
-from services.report_text import tx
+from services.report_text import tx, trend
 
 logger = logging.getLogger(__name__)
 
@@ -103,13 +103,18 @@ def text(shipment: str, rule: str, fa: bool, keep=None) -> str:
             out.append(tx("shp_length", fa, length=_n(float(raw) / upu, 1), unit=lr.ltr(unit)))
         else:
             out.append(tx("shp_length", fa, length=_n(raw), unit=tx("shp_pulses", fa)))
+        mins = (b - a).total_seconds() / 60 if a and b else 0
+        if mins >= 1:                                       # 4.0.536 — average speed = length / time
+            ln = float(raw) / upu if upu > 0 else float(raw)
+            out.append(tx("shp_speed", fa, speed=_n(ln / mins, 1),
+                          unit=lr.ltr(unit) if upu > 0 else tx("shp_pulses", fa)))
     score = s.get("score") if s.get("score") is not None else q.get("score")
     if score is not None:
         out.append(tx("shp_score", fa, score=_n(score, 1)))
         prev = previous_score(shipment, a)
         if prev:                                            # 4.0.520 — against the shipment before
             ch = (float(score) - prev) / prev * 100
-            out.append(tx("shp_against", fa, change="=" if abs(ch) < 0.05 else f"{'▲' if ch > 0 else '▼'} {abs(ch):.1f}%"))
+            out.append(tx("shp_against", fa, change="=" if abs(ch) < 0.05 else f"{trend(ch > 0)} {abs(ch):.1f}%"))
     verdict = s.get("verdict") or q.get("verdict") or ""
     out.append(tx("shp_status", fa, status=tx(STATUS.get(verdict, "shp_pending"), fa)))
     try:

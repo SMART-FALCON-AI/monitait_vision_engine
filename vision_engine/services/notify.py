@@ -716,12 +716,17 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
             continue
         some = some or ok + ng > 0
         p_ok, _n = lr.totals(reg, a - (b - a), a)
-        st_lines.append(tx("stn_line", fa, name=lr.ltr(nm), good=f"{ok:,.0f}", bad=f"{ng:,.0f}",
-                           waste=lr.waste(ok, ng), change=_pct(ok, p_ok, color=True) or "—"))
         # 4.0.535 — a stop (heard, counting 0) costs units; a lost connection (nothing heard) is
         # shown on its own and costs nothing: it says nothing about the line
         m = sum((t - f).total_seconds() for f, t, z in st if z) / 60
         g = sum((t - f).total_seconds() for f, t, z in st if not z) / 60
+        # 4.0.536 — speed back on the station line (lost in the 4.0.529 table): units a minute while
+        # it ran, the same speed the loss below is counted with
+        run = (b - a).total_seconds() / 60 - m - g
+        speed = (ok + ng) / run if run >= 1 else 0.0
+        st_lines.append(tx("stn_line", fa, name=lr.ltr(nm), good=f"{ok:,.0f}", bad=f"{ng:,.0f}",
+                           waste=lr.waste(ok, ng), speed=f"{speed:,.0f}",
+                           change=_pct(ok, p_ok, color=True) or "—"))
         if m >= 1:
             # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
             sp = lr.run_speed(reg, a, b, m + g)
