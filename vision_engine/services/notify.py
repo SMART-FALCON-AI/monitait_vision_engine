@@ -706,13 +706,14 @@ def _by_line(ws: List[tuple]) -> List[tuple]:
     return sorted(ws, key=lambda w: (line_of.get(w[0]) is None, _num(line_of.get(w[0]) or ""), -to_end(w[0]), _num(w[1])))
 
 
-def _cam_lost_lines(a: datetime, b: datetime, fa: bool) -> List[str]:
+def _offline_lines(a: datetime, b: datetime, fa: bool, watchers: List[str]) -> List[str]:
+    """4.0.539 — «تجهیزات بدون اتصال»: watchers still silent at the end, then cameras without pictures."""
     try:
         rows = lr.camera_lost(a, b)
     except Exception as e:
         logger.warning("report: camera connection check skipped: %s", e)
-        return []
-    out = [tx("cam_lost_line", fa, name=lr.ltr(nm), minutes=f"{m:.0f}") for _c, nm, m in rows]
+        rows = []
+    out = watchers + [tx("cam_lost_line", fa, name=lr.ltr(nm), minutes=f"{m:.0f}") for _c, nm, m in rows]
     return [tx("cam_lost_head", fa)] + out + [""] if out else []
 
 
@@ -754,17 +755,17 @@ def period_text(a: datetime, b: datetime, lang: str, title: Tuple[str, str], tar
             # 4.0.534 — loss at the station's running speed (the period's average counted the stop itself)
             sp = lr.run_speed(reg, a, b, m + g)
             st_lines.append(tx("stn_stop", fa, minutes=f"{m:.0f}", loss=f"{m * sp:,.0f}" if sp else "?"))
-        if g_now >= 1:                                  # 4.0.538 — an incident: listed under «اتفاقات»
+        if g_now >= 1:                                  # 4.0.539 — listed under «تجهیزات بدون اتصال»
             lost_lines.append(tx("ev_lost", fa, name=lr.ltr(nm), minutes=f"{g_now:.0f}"))
     if st_lines:
         out += [tx("stn_head", fa)] + st_lines + [""]
     out += line_oee_lines(a, b, fa)
     out += _camera_count_lines(a, b, fa)
-    out += _cam_lost_lines(a, b, fa)
+    out += _offline_lines(a, b, fa, lost_lines)
     rows = rule_counts(a, b) if with_rules else []
-    if rows or lost_lines:
+    if rows:                                                # 4.0.539 — the alert rules only
         out.append(tx("events", fa))
-        out += lost_lines + rule_lines(rows, fa)
+        out += rule_lines(rows, fa)
     return "\n".join(out).strip() if some else None
 
 

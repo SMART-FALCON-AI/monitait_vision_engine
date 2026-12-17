@@ -5,6 +5,12 @@ All notable changes to MonitaQC will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.0.539] - 2026-12-17
+
+### «تجهیزات بدون اتصال» part
+- Watchers still silent at the end of the period and cameras that stored no picture are listed together in one part, «🔌 تجهیزات بدون اتصال» (watchers first: «واچر …: N دقیقه (هنوز داده نمی‌رسد)», then cameras).
+- «اتفاقات» lists the alert rules only (low / high / critical, stops, no-data rules).
+
 ## [4.0.538] - 2026-12-17
 
 ### Report layout
